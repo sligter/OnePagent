@@ -1728,6 +1728,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       <label data-i18n="settings.sandboxPlatform">SANDBOX_PLATFORM</label>
       <select id="setSandboxPlatform" onchange="onSandboxProviderChange()" style="width:100%;padding:8px 10px;background:var(--bg-root);border:1px solid var(--border);border-radius:5px;color:var(--text-primary);font-family:'JetBrains Mono',monospace;font-size:12px;margin-bottom:10px">
         <option value="daytona">daytona</option>
+        <option value="e2b">e2b (or E2B-compatible)</option>
       </select>
       <div id="setSandboxDaytonaBox" style="display:none;border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px;background:var(--bg-root)">
         <label data-i18n="settings.daytonaApiKey">DAYTONA_API_KEY</label>
@@ -1762,6 +1763,40 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
           <button type="button" class="modal-btn secondary" id="setSandboxTestBtn" onclick="testDaytonaSandbox()" style="padding:6px 10px;font-size:11px" data-i18n="settings.sandboxTest">Test sandbox</button>
           <div id="setSandboxTestStatus" style="font-size:10px;color:var(--text-dim);min-height:14px;flex:1;white-space:pre-wrap;word-break:break-word"></div>
+        </div>
+      </div>
+
+      <div id="setSandboxE2bBox" style="display:none;border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px;background:var(--bg-root)">
+        <label>E2B_API_KEY</label>
+        <input type="password" id="setE2bApiKey" placeholder="e2b_...">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div>
+            <label>E2B_DOMAIN</label>
+            <input type="text" id="setE2bDomain" placeholder="e2b.app">
+          </div>
+          <div>
+            <label>E2B_API_URL <span style="text-transform:none;color:var(--text-dim)">(optional)</span></label>
+            <input type="text" id="setE2bApiUrl" placeholder="https://api.<domain>">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">
+          <div>
+            <label>E2B_TEMPLATE</label>
+            <input type="text" id="setE2bTemplate" placeholder="base">
+          </div>
+          <div>
+            <label><span data-i18n="settings.e2bTimeout">Command timeout</span> <span style="text-transform:none;color:var(--text-dim)" data-i18n="settings.daytonaTimeoutHint">(seconds)</span></label>
+            <input type="number" id="setE2bTimeout" min="1" placeholder="180">
+          </div>
+          <div>
+            <label><span data-i18n="settings.e2bSandboxTimeout">Sandbox lifetime</span> <span style="text-transform:none;color:var(--text-dim)" data-i18n="settings.daytonaTimeoutHint">(seconds)</span></label>
+            <input type="number" id="setE2bSandboxTimeout" min="60" placeholder="1800">
+          </div>
+        </div>
+        <div style="font-size:10px;color:var(--text-dim);line-height:1.5;margin-top:4px" data-i18n="settings.e2bNote">Works with E2B and E2B-compatible services: set E2B_DOMAIN (and E2B_API_URL if the API is not at api.&lt;domain&gt;). Bash runs as user "user" in /home/user; files sync with VFS the same way as Daytona, and new files are imported only from /home/user/outputs. The sandbox is killed when the conversation is deleted or the tab closes, otherwise after the lifetime above without use.</div>
+        <div style="display:flex;gap:6px;align-items:center;margin-top:8px">
+          <button type="button" class="modal-btn secondary" id="setE2bTestBtn" onclick="testE2bSandbox()" style="padding:6px 10px;font-size:11px" data-i18n="settings.sandboxTest">Test sandbox</button>
+          <div id="setE2bTestStatus" style="font-size:10px;color:var(--text-dim);min-height:14px;flex:1;white-space:pre-wrap;word-break:break-word"></div>
         </div>
       </div>
 
@@ -2386,6 +2421,9 @@ const I18N = {
     'settings.daytonaAutoDelete': 'DAYTONA_AUTO_DELETE_INTERVAL',
     'settings.daytonaMinutes': '(min)',
     'settings.sandboxNote': 'When remote sandbox is active, only Bash is exposed and it runs inside a Daytona Linux container. PythonExec / JSExec / NodeExec / Pyodide tools are hidden — invoke python3, node, pip, etc. via Bash. Read/Write/Edit target Daytona first; /foo.js and /home/daytona/foo.js refer to the same sandbox file. Files already mirrored from VFS are synced both ways after Bash; new sandbox files are imported only from /home/daytona/outputs. Put final results there.',
+    'settings.e2bTimeout': 'Command timeout',
+    'settings.e2bSandboxTimeout': 'Sandbox lifetime',
+    'settings.e2bNote': 'Works with E2B and E2B-compatible services: set E2B_DOMAIN (and E2B_API_URL if the API is not at api.<domain>). Bash runs as user "user" in /home/user; files sync with VFS the same way as Daytona, and new files are imported only from /home/user/outputs. The sandbox is killed when the conversation is deleted or the tab closes, otherwise after the lifetime above without use.',
     'settings.sandboxTest': 'Test sandbox',
     'settings.sandboxTestRunning': 'Creating sandbox and running echo + uname …',
     'settings.sandboxTestOk': 'Sandbox OK',
@@ -2849,6 +2887,9 @@ const I18N = {
     'settings.daytonaAutoDelete': 'DAYTONA_AUTO_DELETE_INTERVAL — 自动删除间隔（归档后）',
     'settings.daytonaMinutes': '（分钟）',
     'settings.sandboxNote': '启用远程沙箱后，仅暴露 Bash，运行在 Daytona Linux 容器内；PythonExec / JSExec / NodeExec / Pyodide 工具会被隐藏 —— 通过 Bash 调用 python3 / node / pip 等。Read/Write/Edit 优先操作 Daytona；/foo.js 与 /home/daytona/foo.js 指向同一个沙箱文件。已从 VFS 镜像到沙箱的文件会在 Bash 后双向同步；沙箱新建文件仍只从 /home/daytona/outputs 导入。最终结果请输出到该目录。',
+    'settings.e2bTimeout': '命令超时',
+    'settings.e2bSandboxTimeout': '沙箱存活时间',
+    'settings.e2bNote': '支持 E2B 及兼容 E2B 协议的服务：填写 E2B_DOMAIN（API 不在 api.<domain> 时再填 E2B_API_URL）。Bash 以 user 用户在 /home/user 下运行；文件与 VFS 的同步方式和 Daytona 相同，新文件只从 /home/user/outputs 导入。删除会话或关闭页面时会销毁沙箱，否则闲置超过上面的存活时间后自动销毁。',
     'settings.sandboxTest': '测试沙箱',
     'settings.sandboxTestRunning': '正在创建沙箱并运行 echo + uname …',
     'settings.sandboxTestOk': '沙箱可用',
@@ -3329,6 +3370,12 @@ const SANDBOX_DEFAULTS = Object.freeze({
   daytonaAutoStopInterval: 5,                      // DAYTONA_AUTO_STOP_INTERVAL    (minutes)
   daytonaAutoArchiveInterval: 5,                   // DAYTONA_AUTO_ARCHIVE_INTERVAL (minutes)
   daytonaAutoDeleteInterval: 1440,                 // DAYTONA_AUTO_DELETE_INTERVAL  (minutes)
+  e2bApiKey: '',                                   // E2B_API_KEY
+  e2bDomain: 'e2b.app',                            // E2B_DOMAIN (E2B-compatible providers use their own domain)
+  e2bApiUrl: '',                                   // E2B_API_URL (optional; default https://api.<domain>)
+  e2bTemplate: 'base',                             // E2B_TEMPLATE (template ID or alias)
+  e2bTimeout: 180,                                 // per-command timeout (seconds)
+  e2bSandboxTimeout: 1800,                         // sandbox lifetime, refreshed on use (seconds)
 });
 // One-shot migration: an earlier build hard-coded `daytonaio/sandbox:0.6.0`
 // as the default Daytona snapshot. That image is missing /usr/bin/zsh, which
@@ -3352,7 +3399,7 @@ function saveSandboxConfig(cfg) {
 }
 function isRemoteSandbox() {
   const c = getSandboxConfig();
-  return !!c.enabled && c.platform === 'daytona';
+  return !!c.enabled && (c.platform === 'daytona' || c.platform === 'e2b');
 }
 
 const REASONING_CONTENT_MODES = new Set(['auto', 'on', 'off']);
@@ -3854,7 +3901,7 @@ const daytonaClient = {
       // come back with { exitCode: -1, result: '' }. Probe with a no-op until
       // we see a real response, otherwise the first real tool call still races.
       await _daytonaWaitForToolboxReady(cfg, sandboxId);
-      window._daytonaSessions[convId] = { sandboxId, createdAt: Date.now(), lastUsed: Date.now(), image: cfg.daytonaImage || '' };
+      window._daytonaSessions[convId] = { platform: 'daytona', sandboxId, createdAt: Date.now(), lastUsed: Date.now(), image: cfg.daytonaImage || '' };
       return sandboxId;
     })().finally(() => { delete _daytonaPending[convId]; });
     return _daytonaPending[convId];
@@ -3891,55 +3938,6 @@ const daytonaClient = {
     return asBytes ? buf : new TextDecoder().decode(buf);
   },
 
-  // List tracked VFS files plus the outputs tree. New non-output sandbox files
-  // stay remote until the user explicitly exposes them through /outputs.
-  async listFiles(convId, trackedVfsPaths = []) {
-    const sandboxId = await this.ensureSandbox(convId);
-    const cfg = getSandboxConfig();
-    const candidates = [...new Set([...trackedVfsPaths, ..._daytonaAncestorPaths(trackedVfsPaths)])]
-      .filter(path => path && path !== '/' && !_isDaytonaOutputsPath(path) && !_shouldSkipSyncPath(path));
-    const queryPaths = candidates.slice(0, DAYTONA_SYNC_MAX_FILES);
-    const sentinel = '__ONEPAGENT_VFS_LIST_COMPLETE_' + Date.now() + '_' + Math.random().toString(36).slice(2) + '__';
-    const trackedFind = queryPaths.map(path => {
-      const remotePath = _daytonaShellQuote(DAYTONA_WORKSPACE + path);
-      const parentPath = _daytonaShellQuote((DAYTONA_WORKSPACE + path).replace(/\/[^/]+$/, '') || '/');
-      // Missing tracked files are valid deletions. An existing but unreadable
-      // parent is not: fail the listing so it cannot masquerade as a deletion.
-      return 'if [ -f ' + remotePath + ' ]; then find ' + remotePath
-        + " -maxdepth 0 -type f -printf '%T@ %s %p\\n' >> \"$onepagent_list\" || exit 12; "
-        + 'elif [ ! -e ' + remotePath + ' ] && [ -e ' + parentPath + ' ] && [ ! -x ' + parentPath + ' ]; then exit 12; fi; ';
-    }).join('');
-    // Build the complete result in a temporary file before capping stdout. The
-    // sentinel is emitted only when every scan succeeds and the cap is not hit.
-    const cmd = 'onepagent_list=$(mktemp /tmp/onepagent-vfs-list.XXXXXX) || exit 10; '
-      + 'trap \'rm -f -- "$onepagent_list"\' EXIT; '
-      + 'mkdir -p -- ' + _daytonaShellQuote(DAYTONA_OUTPUTS_REMOTE_PREFIX) + ' || exit 11; '
-      + 'find ' + _daytonaShellQuote(DAYTONA_OUTPUTS_REMOTE_PREFIX)
-      + " -type f -printf '%T@ %s %p\\n' > \"$onepagent_list\" || exit 12; "
-      + trackedFind
-      + 'onepagent_count=$(wc -l < "$onepagent_list") || exit 13; '
-      + 'head -n ' + (DAYTONA_SYNC_MAX_FILES + 1) + ' "$onepagent_list" || exit 14; '
-      + 'if [ "$onepagent_count" -le ' + DAYTONA_SYNC_MAX_FILES + ' ]; then printf \'%s\\n\' '
-      + _daytonaShellQuote(sentinel) + ' || exit 15; fi';
-    const r = await _daytonaToolboxFetch(cfg, sandboxId, '/process/execute',
-      { method: 'POST', body: JSON.stringify({ command: cmd, cwd: DAYTONA_WORKSPACE, timeout: 30 }) });
-    const result = _normalizeExecResult(r);
-    const lines = String(result.stdout || '').split(/\r?\n/);
-    const complete = !result.exitCode && lines.some(line => line === sentinel);
-    const out = [];
-    for (const line of lines) {
-      const m = line.match(/^(\d+(?:\.\d+)?)\s+(\d+)\s+(.+)$/);
-      if (!m) continue;
-      const mtime = Math.round(parseFloat(m[1]) * 1000);
-      out.push({ path: m[3], size: parseInt(m[2], 10) || 0, mtime });
-    }
-    const queryTruncated = candidates.length > queryPaths.length || out.length > DAYTONA_SYNC_MAX_FILES;
-    const error = result.exitCode
-      ? (result.stderr || ('sandbox file listing exited ' + result.exitCode))
-      : (!complete && !queryTruncated ? 'sandbox file listing did not finish' : '');
-    return { files: out, incomplete: !complete || queryTruncated, queryTruncated, error };
-  },
-
   // /process/execute uses timeout in SECONDS
   async execShell(convId, command, opts = {}) {
     const sandboxId = await this.ensureSandbox(convId);
@@ -3971,6 +3969,355 @@ const daytonaClient = {
     const r = await _daytonaToolboxFetch(cfg, sandboxId, '/process/execute',
       { method: 'POST', body: JSON.stringify({ command: 'node ' + tmp, cwd: opts.cwd || DAYTONA_WORKSPACE, timeout: timeoutSec }) });
     return _normalizeExecResult(r);
+  },
+};
+
+// ── E2B (and E2B-compatible) sandbox ────────────────────────────
+// Control plane: https://api.<domain> (X-API-Key). Data plane (envd) runs in the
+// sandbox at https://49983-<id>.<domain>: GET/POST /files for file I/O and the
+// Connect-protocol stream process.Process/Start for commands. Both send
+// permissive CORS headers, so the browser talks to them directly.
+const E2B_WORKSPACE = '/home/user';
+const E2B_USER = 'user';
+const E2B_ENVD_PORT = 49983;
+const E2B_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
+const E2B_TIMEOUT_REFRESH_MS = 60 * 1000;
+const _e2bPending = {};
+function _e2bDomain(cfg) {
+  return String(cfg.e2bDomain || SANDBOX_DEFAULTS.e2bDomain).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '') || SANDBOX_DEFAULTS.e2bDomain;
+}
+function _e2bApiBase(cfg) {
+  return (String(cfg.e2bApiUrl || '').trim() || `https://api.${_e2bDomain(cfg)}`).replace(/\/+$/, '');
+}
+function _e2bLifetime(cfg) {
+  return Math.max(60, Math.round(Number(cfg.e2bSandboxTimeout) || SANDBOX_DEFAULTS.e2bSandboxTimeout));
+}
+async function _e2bApiFetch(cfg, path, opts = {}) {
+  const url = _e2bApiBase(cfg) + path;
+  const init = Object.assign({}, opts, { headers: Object.assign({ 'X-API-Key': cfg.e2bApiKey || '', 'Content-Type': 'application/json' }, opts.headers || {}) });
+  // Never retry create: a retried POST could start a second, orphaned sandbox.
+  const resp = opts.noRetry ? await fetch(url, init) : await fetchWithRetry(url, init, { retries: 2 });
+  if (!resp.ok) {
+    let body = '';
+    try { body = await resp.text(); } catch {}
+    const err = new Error(`E2B ${path}: HTTP ${resp.status} ${body.slice(0, 200)}`);
+    err.status = resp.status;
+    throw err;
+  }
+  if (resp.status === 204) return null;
+  const ct = resp.headers.get('content-type') || '';
+  return ct.includes('application/json') ? resp.json() : resp.text();
+}
+function _e2bEnvdHeaders(sess, extra) {
+  const h = { 'E2b-Sandbox-Id': sess.sandboxId, 'E2b-Sandbox-Port': String(E2B_ENVD_PORT) };
+  if (sess.accessToken) h['X-Access-Token'] = sess.accessToken;
+  return Object.assign(h, extra || {});
+}
+async function _e2bEnvdFetch(sess, path, opts = {}) {
+  const resp = await fetchWithRetry(sess.envdUrl + path, Object.assign({}, opts, { headers: _e2bEnvdHeaders(sess, opts.headers) }), { retries: opts.retries ?? 2 });
+  if (!resp.ok) {
+    let body = '';
+    try { body = await resp.text(); } catch {}
+    const err = new Error(`E2B envd ${path.split('?')[0]}: HTTP ${resp.status} ${body.slice(0, 200)}`);
+    err.status = resp.status;
+    throw err;
+  }
+  return resp;
+}
+async function _e2bCreateSandbox(cfg, lifetimeSec) {
+  if (!cfg.e2bApiKey) throw new Error('E2B API key is not configured (Settings → Code Sandbox).');
+  const r = await _e2bApiFetch(cfg, '/v2/sandboxes', {
+    method: 'POST',
+    noRetry: true,
+    body: JSON.stringify({ templateID: cfg.e2bTemplate || SANDBOX_DEFAULTS.e2bTemplate, timeout: lifetimeSec, metadata: { app: 'onepagent' }, autoPause: false }),
+  });
+  const sandboxId = r?.sandboxID || r?.sandboxId;
+  if (!sandboxId) throw new Error('E2B: missing sandboxID in create response');
+  const domain = String(r?.domain || '').trim() || _e2bDomain(cfg);
+  return { platform: 'e2b', sandboxId, envdUrl: `https://${E2B_ENVD_PORT}-${sandboxId}.${domain}`, accessToken: r?.envdAccessToken || '', envdVersion: r?.envdVersion || '', template: r?.templateID || cfg.e2bTemplate || '', createdAt: Date.now(), lastUsed: Date.now(), timeoutRefreshedAt: Date.now() };
+}
+// Connect-protocol envelope: 1 flag byte + 4-byte big-endian length + JSON.
+function _connectEnvelope(obj) {
+  const payload = new TextEncoder().encode(JSON.stringify(obj));
+  const frame = new Uint8Array(5 + payload.length);
+  new DataView(frame.buffer).setUint32(1, payload.length);
+  frame.set(payload, 5);
+  return frame;
+}
+// Read a Connect server stream; calls onMessage(json) per data frame and
+// returns the end-of-stream JSON (flag 0x02), if any.
+async function _readConnectStream(body, onMessage) {
+  const reader = body.getReader();
+  let buf = new Uint8Array(0);
+  let trailer = null;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (value?.length) {
+      const next = new Uint8Array(buf.length + value.length);
+      next.set(buf); next.set(value, buf.length);
+      buf = next;
+    }
+    while (buf.length >= 5) {
+      const len = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getUint32(1);
+      if (buf.length < 5 + len) break;
+      const flags = buf[0];
+      const text = new TextDecoder().decode(buf.subarray(5, 5 + len));
+      buf = buf.slice(5 + len);
+      let msg = {};
+      try { msg = text ? JSON.parse(text) : {}; } catch { msg = { _unparsed: text }; }
+      if (flags & 0x02) trailer = msg; else onMessage(msg);
+    }
+    if (done) break;
+  }
+  return trailer;
+}
+
+const e2bClient = {
+  async ensureSandbox(convId) {
+    const cfg = getSandboxConfig();
+    const sess = window._daytonaSessions[convId];
+    if (sess?.sandboxId) {
+      sess.lastUsed = Date.now();
+      // Sandboxes die after their timeout; extend it while in use. A 404 means
+      // it already expired, so start a fresh one (sync state resets with it).
+      if (Date.now() - (sess.timeoutRefreshedAt || 0) < E2B_TIMEOUT_REFRESH_MS) return sess.sandboxId;
+      try {
+        await _e2bApiFetch(cfg, '/sandboxes/' + encodeURIComponent(sess.sandboxId) + '/timeout', { method: 'POST', body: JSON.stringify({ timeout: _e2bLifetime(cfg) }) });
+        sess.timeoutRefreshedAt = Date.now();
+        return sess.sandboxId;
+      } catch (e) {
+        if (e?.status !== 404) throw e;
+        if (window._daytonaSessions[convId] === sess) delete window._daytonaSessions[convId];
+      }
+    }
+    if (_e2bPending[convId]) return _e2bPending[convId];
+    _e2bPending[convId] = (async () => {
+      const created = await _e2bCreateSandbox(cfg, _e2bLifetime(cfg));
+      window._daytonaSessions[convId] = created;
+      return created.sandboxId;
+    })().finally(() => { delete _e2bPending[convId]; });
+    return _e2bPending[convId];
+  },
+
+  async destroy(convId) {
+    const sess = window._daytonaSessions[convId];
+    if (!sess) return;
+    delete window._daytonaSessions[convId];
+    const cfg = getSandboxConfig();
+    if (!cfg.e2bApiKey) return;
+    try { await _e2bApiFetch(cfg, '/sandboxes/' + encodeURIComponent(sess.sandboxId), { method: 'DELETE' }); }
+    catch (e) { if (e?.status !== 404) console.warn('E2B destroy failed:', e?.message || e); }
+  },
+
+  _session(convId) {
+    const sess = window._daytonaSessions[convId];
+    if (!sess?.envdUrl) throw new Error('E2B sandbox is not ready for this conversation.');
+    return sess;
+  },
+
+  async writeFile(convId, path, content) {
+    await this.ensureSandbox(convId);
+    const sess = this._session(convId);
+    const bytes = content instanceof Uint8Array ? content : new TextEncoder().encode(String(content || ''));
+    const form = new FormData();
+    form.append('file', new Blob([bytes]), path);
+    await _e2bEnvdFetch(sess, '/files?path=' + encodeURIComponent(path) + '&username=' + E2B_USER, { method: 'POST', body: form });
+  },
+
+  async readFile(convId, path, asBytes = false) {
+    await this.ensureSandbox(convId);
+    const sess = this._session(convId);
+    const resp = await _e2bEnvdFetch(sess, '/files?path=' + encodeURIComponent(path) + '&username=' + E2B_USER, { method: 'GET', cache: 'no-store' });
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    return asBytes ? buf : new TextDecoder().decode(buf);
+  },
+
+  // timeout in SECONDS. Runs `bash -l -c <command>` as the template user.
+  async execShell(convId, command, opts = {}) {
+    await this.ensureSandbox(convId);
+    const sess = this._session(convId);
+    const cfg = getSandboxConfig();
+    return _e2bRunCommand(sess, command, { cwd: opts.cwd || E2B_WORKSPACE, timeoutSec: opts.timeout || Number(cfg.e2bTimeout) || SANDBOX_DEFAULTS.e2bTimeout });
+  },
+};
+
+async function _e2bRunCommand(sess, command, { cwd = E2B_WORKSPACE, timeoutSec = 180 } = {}) {
+  const ctrl = new AbortController();
+  let pid = null, timedOut = false, end = null;
+  const out = { stdout: [], stderr: [], size: 0, truncated: false };
+  const push = (kind, b64) => {
+    const bytes = _base64ToU8(b64);
+    if (out.size + bytes.length > E2B_MAX_OUTPUT_BYTES) { out.truncated = true; return; }
+    out[kind].push(bytes);
+    out.size += bytes.length;
+  };
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, timeoutSec * 1000 + 3000);
+  let trailer = null;
+  try {
+    const resp = await fetch(sess.envdUrl + '/process.Process/Start', {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: _e2bEnvdHeaders(sess, {
+        'Content-Type': 'application/connect+json',
+        'Connect-Protocol-Version': '1',
+        'Connect-Timeout-Ms': String(timeoutSec * 1000),
+        'Keepalive-Ping-Interval': '50',
+        'Authorization': 'Basic ' + btoa(E2B_USER + ':'),
+      }),
+      body: _connectEnvelope({ process: { cmd: '/bin/bash', args: ['-l', '-c', command], envs: {}, cwd }, stdin: false }),
+    });
+    if (!resp.ok) {
+      let body = '';
+      try { body = await resp.text(); } catch {}
+      throw new Error(`E2B command: HTTP ${resp.status} ${body.slice(0, 300)}`);
+    }
+    trailer = await _readConnectStream(resp.body, msg => {
+      const ev = msg?.event || {};
+      if (ev.start) pid = ev.start.pid ?? pid;
+      else if (ev.data) {
+        if (ev.data.stdout) push('stdout', ev.data.stdout);
+        if (ev.data.stderr) push('stderr', ev.data.stderr);
+      } else if (ev.end) end = ev.end;
+    });
+  } catch (e) {
+    if (!(timedOut && isAbortError(e))) throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+  if (timedOut && pid != null) {
+    // The stream was cut client-side; make sure the process does not linger.
+    _e2bEnvdFetch(sess, '/process.Process/SendSignal', {
+      method: 'POST', retries: 0,
+      headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'Authorization': 'Basic ' + btoa(E2B_USER + ':') },
+      body: JSON.stringify({ process: { pid }, signal: 'SIGNAL_SIGKILL' }),
+    }).catch(() => {});
+  }
+  const dec = parts => {
+    const all = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let o = 0;
+    for (const p of parts) { all.set(p, o); o += p.length; }
+    return new TextDecoder().decode(all);
+  };
+  let stdout = dec(out.stdout), stderr = dec(out.stderr);
+  if (out.truncated) stderr += `\n[output truncated at ${E2B_MAX_OUTPUT_BYTES} bytes]`;
+  const streamError = trailer?.error?.message || '';
+  let exitCode;
+  if (timedOut || /deadline/i.test(trailer?.error?.code || '')) {
+    exitCode = 124;
+    stderr += `${stderr ? '\n' : ''}[timed out after ${timeoutSec}s]`;
+  } else if (end) {
+    // proto3 JSON omits zero values, so a missing exitCode means 0.
+    exitCode = Number(end.exitCode) || 0;
+    if (!exitCode && end.exited === false) exitCode = -1;
+    if (end.error && !stderr) stderr = String(end.error);
+  } else {
+    exitCode = -1;
+    if (!stderr) stderr = streamError || 'E2B command stream ended without an exit status.';
+  }
+  return { stdout, stderr, exitCode, _raw: { end, trailer, pid } };
+}
+
+// ── Sandbox dispatcher ──────────────────────────────────────────
+// Routes to the provider that created this conversation's sandbox. Sessions
+// (window._daytonaSessions, kept for compatibility) carry a `platform` tag;
+// untagged legacy sessions are Daytona. If the configured platform changes,
+// the old sandbox is destroyed before a new one is created.
+const SANDBOX_PLATFORMS = {
+  daytona: { label: 'Daytona', workspace: DAYTONA_WORKSPACE },
+  e2b: { label: 'E2B', workspace: E2B_WORKSPACE },
+};
+function sandboxPlatform() {
+  const p = getSandboxConfig().platform;
+  return SANDBOX_PLATFORMS[p] ? p : 'daytona';
+}
+function sandboxWorkspace() { return SANDBOX_PLATFORMS[sandboxPlatform()].workspace; }
+function sandboxOutputsRemotePrefix() { return sandboxWorkspace() + DAYTONA_OUTPUTS_VFS_PREFIX; }
+function sandboxLabel() { return SANDBOX_PLATFORMS[sandboxPlatform()].label; }
+function _sandboxProvider(platform) { return platform === 'e2b' ? e2bClient : daytonaClient; }
+
+const sandboxClient = {
+  _forSession(convId) {
+    const sess = window._daytonaSessions[convId];
+    return _sandboxProvider(sess ? (sess.platform || 'daytona') : sandboxPlatform());
+  },
+  async ensureSandbox(convId) {
+    const sess = window._daytonaSessions[convId];
+    const platform = sandboxPlatform();
+    if (sess && (sess.platform || 'daytona') !== platform) await this.destroy(convId);
+    return _sandboxProvider(platform).ensureSandbox(convId);
+  },
+  async destroy(convId) {
+    if (!window._daytonaSessions[convId]) return;
+    return this._forSession(convId).destroy(convId);
+  },
+  async destroyAll() {
+    await Promise.all(Object.keys(window._daytonaSessions || {}).map(id => this.destroy(id).catch(() => {})));
+  },
+  async writeFile(convId, path, content) { await this.ensureSandbox(convId); return this._forSession(convId).writeFile(convId, path, content); },
+  async readFile(convId, path, asBytes = false) { await this.ensureSandbox(convId); return this._forSession(convId).readFile(convId, path, asBytes); },
+  async execShell(convId, command, opts = {}) { await this.ensureSandbox(convId); return this._forSession(convId).execShell(convId, command, opts); },
+  async execPython(convId, code, opts = {}) {
+    await this.ensureSandbox(convId);
+    const p = this._forSession(convId);
+    if (p.execPython) return p.execPython(convId, code, opts);
+    const tmp = '/tmp/__onepagent_snippet_' + Date.now() + '.py';
+    await p.writeFile(convId, tmp, code);
+    return p.execShell(convId, 'python3 ' + tmp, opts);
+  },
+  async execNode(convId, code, opts = {}) {
+    await this.ensureSandbox(convId);
+    const p = this._forSession(convId);
+    if (p.execNode) return p.execNode(convId, code, opts);
+    const tmp = '/tmp/__onepagent_snippet_' + Date.now() + '.js';
+    await p.writeFile(convId, tmp, code);
+    return p.execShell(convId, 'node ' + tmp, opts);
+  },
+
+  // List tracked VFS files plus the outputs tree. New non-output sandbox files
+  // stay remote until the user explicitly exposes them through /outputs.
+  async listFiles(convId, trackedVfsPaths = []) {
+    const workspace = sandboxWorkspace();
+    const outputsPrefix = sandboxOutputsRemotePrefix();
+    const candidates = [...new Set([...trackedVfsPaths, ..._daytonaAncestorPaths(trackedVfsPaths)])]
+      .filter(path => path && path !== '/' && !_isDaytonaOutputsPath(path) && !_shouldSkipSyncPath(path));
+    const queryPaths = candidates.slice(0, DAYTONA_SYNC_MAX_FILES);
+    const sentinel = '__ONEPAGENT_VFS_LIST_COMPLETE_' + Date.now() + '_' + Math.random().toString(36).slice(2) + '__';
+    const trackedFind = queryPaths.map(path => {
+      const remotePath = _daytonaShellQuote(workspace + path);
+      const parentPath = _daytonaShellQuote((workspace + path).replace(/\/[^/]+$/, '') || '/');
+      // Missing tracked files are valid deletions. An existing but unreadable
+      // parent is not: fail the listing so it cannot masquerade as a deletion.
+      return 'if [ -f ' + remotePath + ' ]; then find ' + remotePath
+        + " -maxdepth 0 -type f -printf '%T@ %s %p\\n' >> \"$onepagent_list\" || exit 12; "
+        + 'elif [ ! -e ' + remotePath + ' ] && [ -e ' + parentPath + ' ] && [ ! -x ' + parentPath + ' ]; then exit 12; fi; ';
+    }).join('');
+    // Build the complete result in a temporary file before capping stdout. The
+    // sentinel is emitted only when every scan succeeds and the cap is not hit.
+    const cmd = 'onepagent_list=$(mktemp /tmp/onepagent-vfs-list.XXXXXX) || exit 10; '
+      + 'trap \'rm -f -- "$onepagent_list"\' EXIT; '
+      + 'mkdir -p -- ' + _daytonaShellQuote(outputsPrefix) + ' || exit 11; '
+      + 'find ' + _daytonaShellQuote(outputsPrefix)
+      + " -type f -printf '%T@ %s %p\\n' > \"$onepagent_list\" || exit 12; "
+      + trackedFind
+      + 'onepagent_count=$(wc -l < "$onepagent_list") || exit 13; '
+      + 'head -n ' + (DAYTONA_SYNC_MAX_FILES + 1) + ' "$onepagent_list" || exit 14; '
+      + 'if [ "$onepagent_count" -le ' + DAYTONA_SYNC_MAX_FILES + ' ]; then printf \'%s\\n\' '
+      + _daytonaShellQuote(sentinel) + ' || exit 15; fi';
+    const result = await this.execShell(convId, cmd, { cwd: workspace, timeout: 30 });
+    const lines = String(result.stdout || '').split(/\r?\n/);
+    const complete = !result.exitCode && lines.some(line => line === sentinel);
+    const out = [];
+    for (const line of lines) {
+      const m = line.match(/^(\d+(?:\.\d+)?)\s+(\d+)\s+(.+)$/);
+      if (!m) continue;
+      const mtime = Math.round(parseFloat(m[1]) * 1000);
+      out.push({ path: m[3], size: parseInt(m[2], 10) || 0, mtime });
+    }
+    const queryTruncated = candidates.length > queryPaths.length || out.length > DAYTONA_SYNC_MAX_FILES;
+    const error = result.exitCode
+      ? (result.stderr || ('sandbox file listing exited ' + result.exitCode))
+      : (!complete && !queryTruncated ? 'sandbox file listing did not finish' : '');
+    return { files: out, incomplete: !complete || queryTruncated, queryTruncated, error };
   },
 };
 
@@ -4065,7 +4412,7 @@ async function _writeRemoteBytesToVfs(root, path, bytes) {
 }
 
 async function _daytonaSyncExec(convId, command) {
-  const result = await daytonaClient.execShell(convId, command);
+  const result = await sandboxClient.execShell(convId, command);
   if (result.exitCode) throw new Error(result.stderr || result.stdout || ('exit ' + result.exitCode));
   return result;
 }
@@ -4073,7 +4420,7 @@ async function _daytonaSyncExec(convId, command) {
 // Upload local-only changes after syncVfsFromRemote has reconciled remote-only
 // changes and conflicts. This ordering prevents a stale VFS write from winning.
 async function syncVfsToRemote(convId, root = vfs) {
-  await daytonaClient.ensureSandbox(convId);
+  await sandboxClient.ensureSandbox(convId);
   const sess = window._daytonaSessions[convId];
   if (!sess.syncedIn) sess.syncedIn = new Map();
   if (!sess.syncedOut) sess.syncedOut = new Map();
@@ -4096,16 +4443,16 @@ async function syncVfsToRemote(convId, root = vfs) {
     .filter(path => !presentPaths.has(path) && !_shouldSkipSyncPath(path) && path !== '/');
   if (deletedLocally.length) {
     try {
-      await _daytonaSyncExec(convId, 'rm -f -- ' + deletedLocally.map(path => _daytonaShellQuote(DAYTONA_WORKSPACE + path)).join(' '));
+      await _daytonaSyncExec(convId, 'rm -f -- ' + deletedLocally.map(path => _daytonaShellQuote(sandboxWorkspace() + path)).join(' '));
       for (const path of deletedLocally) {
         sess.syncedIn.delete(path);
-        sess.syncedOut.delete(DAYTONA_WORKSPACE + path);
+        sess.syncedOut.delete(sandboxWorkspace() + path);
       }
     } catch (e) { warnings.push('Could not apply VFS deletions in the sandbox: ' + (e?.message || e)); }
   }
   if (dirsToCreate.size) {
     try {
-      await _daytonaSyncExec(convId, 'mkdir -p -- ' + [...dirsToCreate].map(p => _daytonaShellQuote(DAYTONA_WORKSPACE + p)).join(' '));
+      await _daytonaSyncExec(convId, 'mkdir -p -- ' + [...dirsToCreate].map(p => _daytonaShellQuote(sandboxWorkspace() + p)).join(' '));
     } catch (e) { warnings.push('Could not create sandbox directories: ' + (e?.message || e)); }
   }
   let pushed = 0, bytesPushed = 0;
@@ -4128,7 +4475,7 @@ async function syncVfsToRemote(convId, root = vfs) {
         warnings.push('Skipped ' + path + ': VFS upload reached the 100 MiB safety limit.');
         continue;
       }
-      await daytonaClient.writeFile(convId, DAYTONA_WORKSPACE + path, content);
+      await sandboxClient.writeFile(convId, sandboxWorkspace() + path, content);
       sess.syncedIn.set(path, fp);
       bytesPushed += byteLen;
       pushed++;
@@ -4147,10 +4494,10 @@ async function syncVfsFromRemote(convId, root = vfs) {
   if (!sess.syncedOut) sess.syncedOut = new Map();
   const tracked = new Set([
     ...sess.syncedIn.keys(),
-    ...[...sess.syncedOut.keys()].map(path => path.startsWith(DAYTONA_WORKSPACE) ? path.slice(DAYTONA_WORKSPACE.length) : ''),
+    ...[...sess.syncedOut.keys()].map(path => path.startsWith(sandboxWorkspace()) ? path.slice(sandboxWorkspace().length) : ''),
   ].filter(path => path && path !== '/' && !_shouldSkipSyncPath(path)));
   const trackedAncestors = _daytonaAncestorPaths(tracked);
-  const listing = await daytonaClient.listFiles(convId, [...tracked]);
+  const listing = await sandboxClient.listFiles(convId, [...tracked]);
   const listed = listing.files || [];
   const incomplete = !!listing.incomplete || !!listing.queryTruncated || listed.length > DAYTONA_SYNC_MAX_FILES;
   const warnings = incomplete
@@ -4163,8 +4510,8 @@ async function syncVfsFromRemote(convId, root = vfs) {
   }
   const remoteFiles = new Map();
   for (const file of listed.slice(0, DAYTONA_SYNC_MAX_FILES)) {
-    if (!file.path?.startsWith(DAYTONA_WORKSPACE + '/')) continue;
-    const localPath = file.path.slice(DAYTONA_WORKSPACE.length) || '/';
+    if (!file.path?.startsWith(sandboxWorkspace() + '/')) continue;
+    const localPath = file.path.slice(sandboxWorkspace().length) || '/';
     if (_shouldSkipSyncPath(localPath)
       || (!_isDaytonaOutputsPath(localPath) && !tracked.has(localPath) && !trackedAncestors.has(localPath))) continue;
     const previous = remoteFiles.get(localPath);
@@ -4194,7 +4541,7 @@ async function syncVfsFromRemote(convId, root = vfs) {
       const result = vfsDelete(localPath, true, root);
       if (result.error) throw new Error(result.error);
       sess.syncedIn.delete(localPath);
-      sess.syncedOut.delete(DAYTONA_WORKSPACE + localPath);
+      sess.syncedOut.delete(sandboxWorkspace() + localPath);
       deletedPaths.push(localPath);
       warnings.push('The sandbox replaced tracked file ' + localPath + ' with a directory'
         + (conflictPath ? '; saved the local version as ' + conflictPath + '.' : '.'));
@@ -4223,7 +4570,7 @@ async function syncVfsFromRemote(convId, root = vfs) {
       continue;
     }
     try {
-      const bytes = await daytonaClient.readFile(convId, remotePath, true);
+      const bytes = await sandboxClient.readFile(convId, remotePath, true);
       if (bytesPulled + bytes.length > DAYTONA_SYNC_MAX_BYTES) {
         warnings.push('Could not pull ' + localPath + ': download reached the 100 MiB safety limit.');
         continue;
@@ -4268,7 +4615,7 @@ async function syncVfsFromRemote(convId, root = vfs) {
     for (const localPath of tracked) {
       if (remoteFiles.has(localPath)) continue;
       // ponytail: prefix scan is bounded by the 2,000-file sync cap; index paths if that cap grows.
-      const remotePath = DAYTONA_WORKSPACE + localPath;
+      const remotePath = sandboxWorkspace() + localPath;
       if ([...protectedLocalDirs].some(path => localPath.startsWith(path + '/'))) {
         sess.syncedIn.delete(localPath);
         sess.syncedOut.delete(remotePath);
@@ -4328,16 +4675,15 @@ function _looksLikeText(bytes) {
 // Best-effort cleanup of all live remote sandboxes on tab close.
 window.addEventListener('beforeunload', () => {
   const cfg = getSandboxConfig();
-  if (!cfg.enabled || cfg.platform !== 'daytona' || !cfg.daytonaApiKey) return;
-  const base = (cfg.daytonaServerUrl || SANDBOX_DEFAULTS.daytonaServerUrl).replace(/\/+$/, '');
+  const daytonaBase = (cfg.daytonaServerUrl || SANDBOX_DEFAULTS.daytonaServerUrl).replace(/\/+$/, '');
   for (const sess of Object.values(window._daytonaSessions || {})) {
     if (!sess?.sandboxId) continue;
     try {
-      fetch(base + '/sandbox/' + encodeURIComponent(sess.sandboxId), {
-        method: 'DELETE',
-        keepalive: true,
-        headers: { 'Authorization': 'Bearer ' + cfg.daytonaApiKey },
-      });
+      if (sess.platform === 'e2b') {
+        if (cfg.e2bApiKey) fetch(_e2bApiBase(cfg) + '/sandboxes/' + encodeURIComponent(sess.sandboxId), { method: 'DELETE', keepalive: true, headers: { 'X-API-Key': cfg.e2bApiKey } });
+      } else if (cfg.daytonaApiKey) {
+        fetch(daytonaBase + '/sandbox/' + encodeURIComponent(sess.sandboxId), { method: 'DELETE', keepalive: true, headers: { 'Authorization': 'Bearer ' + cfg.daytonaApiKey } });
+      }
     } catch {}
   }
 });
@@ -5637,7 +5983,7 @@ function newConversation(skipSave, folderId) {
   } else if (!skipSave) saveCurrentConv();
   const visibleBefore = visibleConvId || activeConvId;
   if (visibleBefore && !isConversationRunning(visibleBefore) && window._daytonaSessions && window._daytonaSessions[visibleBefore]) {
-    daytonaClient.destroy(visibleBefore).catch(() => {});
+    sandboxClient.destroy(visibleBefore).catch(() => {});
   }
   const id = genConvId();
   const meta = { id, title: 'New Chat', titleSource: 'default', titleStatus: 'idle', titlePromptHash: '', created: Date.now(), updated: Date.now(), loopCount: 0, totalTokens: 0, contextTokens: 0, messageCount: 0 };
@@ -5812,7 +6158,7 @@ async function deleteConversation(id) {
     conversationRuns.delete(id);
   }
   if (window._daytonaSessions && window._daytonaSessions[id]) {
-    daytonaClient.destroy(id).catch(() => {});
+    sandboxClient.destroy(id).catch(() => {});
   }
   convHistory = convHistory.filter(c => c.id !== id);
   await deleteConvDataFromDB(id);
@@ -7755,21 +8101,21 @@ async function toolPythonExecRemote(input) {
   const pkgs = Array.isArray(input?.packages) ? input.packages : [];
   return _remoteWrap(input, async (convId) => {
     if (pkgs.length) {
-      const r = await daytonaClient.execShell(convId, 'pip install --quiet ' + pkgs.map(p => `'${String(p).replace(/'/g, "'\\''")}'`).join(' '));
+      const r = await sandboxClient.execShell(convId, 'pip install --quiet ' + pkgs.map(p => `'${String(p).replace(/'/g, "'\\''")}'`).join(' '));
       if (r.exitCode) return { stdout: r.stdout, stderr: 'pip install failed:\n' + r.stderr, exitCode: r.exitCode };
     }
-    return daytonaClient.execPython(convId, code);
+    return sandboxClient.execPython(convId, code);
   });
 }
 async function toolJSExecRemote(input) {
   const code = input?.code || '';
   if (!code) return 'Error: code is required.';
-  return _remoteWrap(input, (convId) => daytonaClient.execNode(convId, code));
+  return _remoteWrap(input, (convId) => sandboxClient.execNode(convId, code));
 }
 async function toolBashRemote(input) {
   const cmd = (input?.command || '').trim();
   if (!cmd) return '';
-  return _remoteWrap(input, (convId) => daytonaClient.execShell(convId, cmd));
+  return _remoteWrap(input, (convId) => sandboxClient.execShell(convId, cmd));
 }
 
 function _truncateNodeOutput(text) {
@@ -9554,6 +9900,12 @@ function openSettingsModal() {
   document.getElementById('setDaytonaAutoStop').value = sb.daytonaAutoStopInterval ?? SANDBOX_DEFAULTS.daytonaAutoStopInterval;
   document.getElementById('setDaytonaAutoArchive').value = sb.daytonaAutoArchiveInterval ?? SANDBOX_DEFAULTS.daytonaAutoArchiveInterval;
   document.getElementById('setDaytonaAutoDelete').value = sb.daytonaAutoDeleteInterval ?? SANDBOX_DEFAULTS.daytonaAutoDeleteInterval;
+  document.getElementById('setE2bApiKey').value = sb.e2bApiKey || '';
+  document.getElementById('setE2bDomain').value = sb.e2bDomain || SANDBOX_DEFAULTS.e2bDomain;
+  document.getElementById('setE2bApiUrl').value = sb.e2bApiUrl || '';
+  document.getElementById('setE2bTemplate').value = sb.e2bTemplate || SANDBOX_DEFAULTS.e2bTemplate;
+  document.getElementById('setE2bTimeout').value = sb.e2bTimeout ?? SANDBOX_DEFAULTS.e2bTimeout;
+  document.getElementById('setE2bSandboxTimeout').value = sb.e2bSandboxTimeout ?? SANDBOX_DEFAULTS.e2bSandboxTimeout;
   onSandboxProviderChange();
   document.getElementById('settingsModal').classList.add('show');
 }
@@ -9561,6 +9913,7 @@ function onSandboxProviderChange() {
   const enabled = document.getElementById('setSandboxEnabled').checked;
   const platform = document.getElementById('setSandboxPlatform').value;
   document.getElementById('setSandboxDaytonaBox').style.display = (enabled && platform === 'daytona') ? '' : 'none';
+  document.getElementById('setSandboxE2bBox').style.display = (enabled && platform === 'e2b') ? '' : 'none';
 }
 async function testDaytonaSandbox() {
   const btn = document.getElementById('setSandboxTestBtn');
@@ -9611,6 +9964,56 @@ async function testDaytonaSandbox() {
     if (sandboxId) {
       try { await _daytonaApiFetch(cfg, '/sandbox/' + encodeURIComponent(sandboxId), { method: 'DELETE' }); }
       catch (e) { console.warn('Daytona test sandbox cleanup failed:', e?.message || e); }
+    }
+    btn.disabled = false;
+  }
+}
+function readE2bSettingsFromModal() {
+  const num = (id, def) => { const v = parseFloat(document.getElementById(id).value); return Number.isFinite(v) ? v : def; };
+  return {
+    e2bApiKey: document.getElementById('setE2bApiKey').value.trim(),
+    e2bDomain: document.getElementById('setE2bDomain').value.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '') || SANDBOX_DEFAULTS.e2bDomain,
+    e2bApiUrl: document.getElementById('setE2bApiUrl').value.trim(),
+    e2bTemplate: document.getElementById('setE2bTemplate').value.trim() || SANDBOX_DEFAULTS.e2bTemplate,
+    e2bTimeout: num('setE2bTimeout', SANDBOX_DEFAULTS.e2bTimeout),
+    e2bSandboxTimeout: num('setE2bSandboxTimeout', SANDBOX_DEFAULTS.e2bSandboxTimeout),
+  };
+}
+// Create a short-lived sandbox, run a command, round-trip a file, then kill it.
+async function testE2bSandbox() {
+  const btn = document.getElementById('setE2bTestBtn');
+  const status = document.getElementById('setE2bTestStatus');
+  if (!btn || !status) return;
+  const cfg = readE2bSettingsFromModal();
+  if (!cfg.e2bApiKey) { status.textContent = 'E2B_API_KEY is required.'; return; }
+  btn.disabled = true;
+  status.style.color = 'var(--text-dim)';
+  status.textContent = t('settings.sandboxTestRunning', 'Creating sandbox and running echo + uname …');
+  let sess = null;
+  try {
+    sess = await _e2bCreateSandbox(cfg, 120);
+    const probe = 'onepagent-e2b-' + Date.now();
+    const form = new FormData();
+    form.append('file', new Blob([probe]), E2B_WORKSPACE + '/.onepagent-probe');
+    await _e2bEnvdFetch(sess, '/files?path=' + encodeURIComponent(E2B_WORKSPACE + '/.onepagent-probe') + '&username=' + E2B_USER, { method: 'POST', body: form });
+    const r = await _e2bRunCommand(sess, 'echo ok && whoami && cat .onepagent-probe && echo && uname -a', { cwd: E2B_WORKSPACE, timeoutSec: 30 });
+    const okFile = r.stdout.includes(probe);
+    if (r.exitCode !== 0 || !okFile) {
+      status.style.color = 'var(--accent-red, #ff6b6b)';
+      status.textContent = '❌ ' + t('settings.sandboxTestFail', 'Sandbox check failed') + ` (sandbox ${sess.sandboxId}, exit ${r.exitCode}${okFile ? '' : ', file round-trip failed'}):\n` + ((r.stdout + '\n' + r.stderr).trim() || JSON.stringify(r._raw).slice(0, 300));
+    } else {
+      status.style.color = 'var(--accent-green, #51cf66)';
+      status.textContent = '✅ ' + t('settings.sandboxTestOk', 'Sandbox OK') + ` (sandbox ${sess.sandboxId}):\n` + r.stdout.split('\n').filter(l => l && !l.includes(probe)).slice(0, 3).join('\n');
+    }
+  } catch (e) {
+    status.style.color = 'var(--accent-red, #ff6b6b)';
+    const msg = e?.message || String(e);
+    const cors = /Failed to fetch|NetworkError|TypeError/i.test(msg) ? '\n(Network/CORS error — check E2B_DOMAIN / E2B_API_URL; the provider must allow browser requests.)' : '';
+    status.textContent = '❌ ' + t('settings.sandboxTestFail', 'Sandbox check failed') + ': ' + msg + cors;
+  } finally {
+    if (sess?.sandboxId) {
+      try { await _e2bApiFetch(cfg, '/sandboxes/' + encodeURIComponent(sess.sandboxId), { method: 'DELETE' }); }
+      catch (e) { console.warn('E2B test sandbox cleanup failed:', e?.message || e); }
     }
     btn.disabled = false;
   }
@@ -10085,12 +10488,14 @@ async function saveSettings() {
     daytonaAutoStopInterval: _numOr('setDaytonaAutoStop', SANDBOX_DEFAULTS.daytonaAutoStopInterval),
     daytonaAutoArchiveInterval: _numOr('setDaytonaAutoArchive', SANDBOX_DEFAULTS.daytonaAutoArchiveInterval),
     daytonaAutoDeleteInterval: _numOr('setDaytonaAutoDelete', SANDBOX_DEFAULTS.daytonaAutoDeleteInterval),
+    ...readE2bSettingsFromModal(),
   };
   saveSandboxConfig(newSandbox);
-  const wasRemote = !!prevSandbox.enabled && prevSandbox.platform === 'daytona';
-  const nowRemote = newSandbox.enabled && newSandbox.platform === 'daytona';
-  if (wasRemote && !nowRemote && activeConvId) {
-    daytonaClient.destroy(activeConvId).catch(() => {});
+  const remotePlatform = c => (c.enabled && (c.platform === 'daytona' || c.platform === 'e2b')) ? c.platform : '';
+  // Turning the sandbox off or switching provider kills every live sandbox
+  // (they would otherwise keep running and billing until their own timeout).
+  if (remotePlatform(prevSandbox) && remotePlatform(prevSandbox) !== remotePlatform(newSandbox)) {
+    sandboxClient.destroyAll().catch(() => {});
   }
   rebuildToolDefs();
   closeSettingsModal();
@@ -13226,15 +13631,21 @@ function toggleToolEnabled(name) {
   try { localStorage.setItem('ba_disabled_tools', JSON.stringify([...disabledTools])); } catch {}
   rebuildToolDefs();
 }
-function getEnabledToolsAnthropic() { return allToolsAnthropic.filter(t => !disabledTools.has(t.name)); }
-function getEnabledToolsOpenAI() { return allToolsOpenAI.filter(t => !disabledTools.has(t.function.name)); }
+// The remote sandbox replaces the in-browser runtimes with Bash. These tools are
+// dropped from the request while it is on (a settings-level switch, so the tools
+// array still stays stable turn to turn for prompt caching).
+const REMOTE_SANDBOX_HIDDEN_TOOLS = new Set(['PythonExec', 'JSExec', 'NodeExec', 'VfsToPyodide', 'PyodideToVfs']);
+function isToolHiddenByRemoteSandbox(name) { return REMOTE_SANDBOX_HIDDEN_TOOLS.has(name) && isRemoteSandbox(); }
+function getEnabledToolsAnthropic() { return allToolsAnthropic.filter(t => !disabledTools.has(t.name) && !isToolHiddenByRemoteSandbox(t.name)); }
+function getEnabledToolsOpenAI() { return allToolsOpenAI.filter(t => !disabledTools.has(t.function.name) && !isToolHiddenByRemoteSandbox(t.function.name)); }
 
 function rebuildToolDefs(headId = activeEntryId, options = {}) {
   // Static built-in tools (BASE + PYODIDE) are kept in a fixed order regardless of
   // current mode (planMode / sandbox / swarm / media model / pyodide load / memory
   // enablement) so the tools-array byte sequence stays stable for prompt caching.
   // Runtime gating happens inside each tool handler (executeTool returns an Error
-  // string when the tool is unavailable). The toolsGrid UI applies its own visibility
+  // string when the tool is unavailable); only the remote-sandbox switch removes
+  // tools from the request (see getEnabledToolsAnthropic). The toolsGrid UI applies its own visibility
   // filter so the user only sees cards for currently-usable tools.
   allToolsAnthropic = [...BASE_TOOLS_ANTHROPIC, ...PYODIDE_NATIVE_TOOLS];
   skillToolHandlers = {};
@@ -13315,19 +13726,19 @@ async function executeTool(name, input) {
       case 'Grep': return toolGrep(input);
       case 'Bash': return await (isRemoteSandbox() ? toolBashRemote(input) : toolBash(input));
       case 'PythonExec':
-        if (isRemoteSandbox()) return 'Error: PythonExec is disabled when the remote sandbox is active. Use Bash instead — e.g. `python3 -c "..."` or `python3 /home/daytona/script.py`. Pip installs and /home/daytona changes persist across Bash calls.';
+        if (isRemoteSandbox()) return `Error: PythonExec is disabled when the remote sandbox is active. Use Bash instead — e.g. \`python3 -c "..."\` or \`python3 ${sandboxWorkspace()}/script.py\`. Pip installs and ${sandboxWorkspace()} changes persist across Bash calls.`;
         return await toolPythonExec(input);
       case 'VfsToPyodide':
-        if (isRemoteSandbox()) return 'Error: VfsToPyodide is disabled when the remote sandbox is active. Use Bash to move files within /home/daytona instead.';
+        if (isRemoteSandbox()) return `Error: VfsToPyodide is disabled when the remote sandbox is active. Use Bash to move files within ${sandboxWorkspace()} instead.`;
         return pyodideInstance ? await toolVfsToPyodide(input) : 'Error: Pyodide is not loaded yet. Run PythonExec first to initialize Pyodide.';
       case 'PyodideToVfs':
-        if (isRemoteSandbox()) return 'Error: PyodideToVfs is disabled when the remote sandbox is active. Write final files under /home/daytona/outputs via Bash and they will be synced to VFS /outputs.';
+        if (isRemoteSandbox()) return `Error: PyodideToVfs is disabled when the remote sandbox is active. Write final files under ${sandboxWorkspace()}/outputs via Bash and they will be synced to VFS /outputs.`;
         return pyodideInstance ? await toolPyodideToVfs(input) : 'Error: Pyodide is not loaded yet. Run PythonExec first to initialize Pyodide.';
       case 'JSExec':
-        if (isRemoteSandbox()) return 'Error: JSExec is disabled when the remote sandbox is active. Use Bash with `node` instead — e.g. `node -e "..."` or `node /home/daytona/script.js`. Npm installs and /home/daytona changes persist across Bash calls.';
+        if (isRemoteSandbox()) return `Error: JSExec is disabled when the remote sandbox is active. Use Bash with \`node\` instead — e.g. \`node -e "..."\` or \`node ${sandboxWorkspace()}/script.js\`. Npm installs and ${sandboxWorkspace()} changes persist across Bash calls.`;
         return await toolJSExec(input);
       case 'NodeExec':
-        if (isRemoteSandbox()) return 'Error: NodeExec is disabled when the remote sandbox is active. Use Bash with `node` and `npm` instead. /home/daytona is your project root and persists across Bash calls.';
+        if (isRemoteSandbox()) return `Error: NodeExec is disabled when the remote sandbox is active. Use Bash with \`node\` and \`npm\` instead. ${sandboxWorkspace()} is your project root and persists across Bash calls.`;
         return await toolNodeExec(input);
       case 'WebSearch': return await toolWebSearch(input);
       case 'Fetch': return await toolFetch(input);
@@ -13516,6 +13927,7 @@ function getSubAgentAllowedToolNames(roleConfig) {
     names = new Set(SUB_AGENT_ALLOWED_TOOLS);
   }
   if (!memIsEnabled()) names.delete('memory_search');
+  if (isRemoteSandbox()) for (const n of REMOTE_SANDBOX_HIDDEN_TOOLS) names.delete(n);
   return names;
 }
 function getSubAgentSystemPrompt(roleConfig) {
@@ -14113,12 +14525,13 @@ async function toolBbClaim(input) {
 function _remoteToolFilePaths(filePath) {
   const raw = String(filePath || '').trim().replace(/\\/g, '/');
   const normalized = normPath(raw || '/');
-  if (normalized === DAYTONA_WORKSPACE || normalized.startsWith(DAYTONA_WORKSPACE + '/')) {
-    const rel = normalized.slice(DAYTONA_WORKSPACE.length) || '/';
+  const workspace = sandboxWorkspace();
+  if (normalized === workspace || normalized.startsWith(workspace + '/')) {
+    const rel = normalized.slice(workspace.length) || '/';
     return { raw, vfsPath: normPath(rel), remotePath: normalized };
   }
   const vfsPath = normalized;
-  return { raw, vfsPath, remotePath: DAYTONA_WORKSPACE + (vfsPath === '/' ? '' : vfsPath) };
+  return { raw, vfsPath, remotePath: workspace + (vfsPath === '/' ? '' : vfsPath) };
 }
 
 function _rememberRemoteShadow(convId, vfsPath, root = vfs) {
@@ -14153,9 +14566,9 @@ async function _copyVfsFileToRemote(convId, paths, root = vfs) {
   if (node.binary) {
     const bytes = await vfsGetBinary(paths.vfsPath, root);
     if (!bytes) return false;
-    await daytonaClient.writeFile(convId, paths.remotePath, bytes);
+    await sandboxClient.writeFile(convId, paths.remotePath, bytes);
   } else {
-    await daytonaClient.writeFile(convId, paths.remotePath, node.content || '');
+    await sandboxClient.writeFile(convId, paths.remotePath, node.content || '');
   }
   _rememberRemoteShadow(convId, paths.vfsPath, root);
   return true;
@@ -14209,7 +14622,7 @@ async function toolReadRemote(input) {
   catch (e) { return finish(`Error (sandbox pre-sync ${paths.remotePath}): ${e?.message || e}`); }
   if (run) activateConversationRun(run);
   try {
-    const bytes = await daytonaClient.readFile(convId, paths.remotePath, true);
+    const bytes = await sandboxClient.readFile(convId, paths.remotePath, true);
     if (run) activateConversationRun(run);
     await _shadowRemoteBytes(convId, paths, bytes, root);
     if (!_looksLikeText(bytes)) return finish(`[Binary file: ${paths.vfsPath}, ${bytes.length} bytes]`);
@@ -14236,7 +14649,7 @@ async function toolWriteRemote(input) {
   const paths = _remoteToolFilePaths(input?.file_path || '');
   const content = String(input?.content ?? '');
   try {
-    await daytonaClient.writeFile(convId, paths.remotePath, content);
+    await sandboxClient.writeFile(convId, paths.remotePath, content);
     if (run) activateConversationRun(run);
   } catch (e) {
     return `Error (sandbox Write ${paths.remotePath}): ${e?.message || e}`;
@@ -14267,7 +14680,7 @@ async function toolEditRemote(input) {
   if (run) activateConversationRun(run);
   let content = '';
   try {
-    const bytes = await daytonaClient.readFile(convId, paths.remotePath, true);
+    const bytes = await sandboxClient.readFile(convId, paths.remotePath, true);
     if (run) activateConversationRun(run);
     if (!_looksLikeText(bytes)) return finish(`Error: cannot edit binary file in sandbox: ${paths.remotePath}`);
     content = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
@@ -14282,7 +14695,7 @@ async function toolEditRemote(input) {
   if (c > 1) return finish(`Error: old_str matches ${c} locations in ${paths.remotePath}. Make it more specific.`);
   const next = content.replace(oldStr, newStr);
   try {
-    await daytonaClient.writeFile(convId, paths.remotePath, next);
+    await sandboxClient.writeFile(convId, paths.remotePath, next);
     if (run) activateConversationRun(run);
   } catch (e) {
     return finish(`Error (sandbox Edit ${paths.remotePath}): ${e?.message || e}`);
@@ -16106,7 +16519,8 @@ async function collectRequestContextParts(messages = buildConversationFromEntrie
   const pyodideNativePrompt = getPyodideNativeToolPrompt();
   const planPrompt = planMode ? '\n\n[PLAN MODE ACTIVE]\nYou must not execute write-class tools (Write, Edit, Bash, PythonExec, VfsToPyodide, PyodideToVfs, JSExec, NodeExec, MCP tools, or SkillManager write actions). You may use read-only tools (Read, Glob, Grep, WebSearch, Fetch), SkillManager list/inspect, and TodoWrite to investigate. When your plan is complete, call the ExitPlanMode tool with the full plan as Markdown and wait for the user\'s approval. Do not proceed with execution until ExitPlanMode returns an approval message.' : '';
   const ralphPrompt = getRalphLoopPrompt();
-  const sandboxPrompt = isRemoteSandbox() ? '\n\n[REMOTE SANDBOX]\nA real Linux container (Daytona) is attached. Your execution surface in this mode:\n- **Bash** is the ONLY code-execution tool. Run interpreters from the shell: `python3 script.py`, `python3 -c "..."`, `node script.js`, `pip install ...`, `npm install ...`. Pip/npm installs and /home/daytona changes persist across Bash calls within this conversation.\n- **Read / Write / Edit** target the Daytona filesystem first. You may pass either VFS-style `/foo/bar.py` or sandbox absolute `/home/daytona/foo/bar.py`; both refer to `/home/daytona/foo/bar.py`. Do not build paths like `/home/daytona/home/daytona/...`. Successful reads/writes/edits update the browser VFS shadow at `/foo/bar.py`.\n- **Glob / Grep** search the browser VFS shadow. Use Bash for live sandbox `find`/`grep` when you need the current container filesystem.\n- Before every Bash call, the VFS shadow is uploaded to /home/daytona so files are available in the sandbox. After Bash returns, files already mirrored from VFS are reconciled in both directions; new sandbox files are imported only from /home/daytona/outputs, while other new sandbox files stay remote. In Bash, write final result files, reports, exports, generated media, and artifacts under /home/daytona/outputs (or relative outputs/ from cwd) so the user can inspect or download them.\n- **PythonExec / JSExec / NodeExec / VfsToPyodide / PyodideToVfs are DISABLED.** Do not mention them in tool lists or attempt to call them — they are intentionally hidden because the sandbox is a full Linux container and Bash covers every case.\n- cwd for Bash defaults to /home/daytona. Do NOT pass cwd=/workspace — that directory does not exist in the Daytona default snapshot and the daemon will silently return exit -1 with an empty body.\nWhen the user asks "what tools do you have", list ONLY the tools that are actually exposed in this request — do not enumerate disabled tools.' : '';
+  const ws = isRemoteSandbox() ? sandboxWorkspace() : '';
+  const sandboxPrompt = isRemoteSandbox() ? `\n\n[REMOTE SANDBOX]\nA real Linux container (${sandboxLabel()}) is attached. Your execution surface in this mode:\n- **Bash** is the ONLY code-execution tool. Run interpreters from the shell: \`python3 script.py\`, \`python3 -c "..."\`, \`node script.js\`, \`pip install ...\`, \`npm install ...\`. Pip/npm installs and ${ws} changes persist across Bash calls within this conversation.\n- **Read / Write / Edit** target the sandbox filesystem first. You may pass either VFS-style \`/foo/bar.py\` or sandbox absolute \`${ws}/foo/bar.py\`; both refer to \`${ws}/foo/bar.py\`. Do not build paths like \`${ws}${ws}/...\`. Successful reads/writes/edits update the browser VFS shadow at \`/foo/bar.py\`.\n- **Glob / Grep** search the browser VFS shadow. Use Bash for live sandbox \`find\`/\`grep\` when you need the current container filesystem.\n- Before every Bash call, the VFS shadow is uploaded to ${ws} so files are available in the sandbox. After Bash returns, files already mirrored from VFS are reconciled in both directions; new sandbox files are imported only from ${ws}/outputs, while other new sandbox files stay remote. In Bash, write final result files, reports, exports, generated media, and artifacts under ${ws}/outputs (or relative outputs/ from cwd) so the user can inspect or download them.\n- **PythonExec / JSExec / NodeExec / VfsToPyodide / PyodideToVfs are DISABLED.** Do not mention them in tool lists or attempt to call them — they are intentionally hidden because the sandbox is a full Linux container and Bash covers every case.${sandboxPlatform() === 'daytona' ? '\n- cwd for Bash defaults to ' + ws + '. Do NOT pass cwd=/workspace — that directory does not exist in the Daytona default snapshot and the daemon will silently return exit -1 with an empty body.' : '\n- cwd for Bash defaults to ' + ws + '.'}\nWhen the user asks "what tools do you have", list ONLY the tools that are actually exposed in this request — do not enumerate disabled tools.` : '';
   const memPrompt = await getCachedMemRecallForPrompt(projectedMessagesBase, { readOnly: !!options.readOnlyMemory, memoryRecallKey: options.memoryRecallKey });
   if (run) activateConversationRun(run);
   rebuildToolDefs(headId, { skipRender: !!options.skipToolRender });

@@ -121,7 +121,7 @@ Agent 也可以通过 `SkillManager` 列出、安装、更新、启用/停用或
 
 ## Remote Sandbox
 
-Remote sandbox 为 OnePagent 提供可选的隔离运行环境，用来承载较重的代码任务，同时保持应用本身仍是单文件静态页面。
+Remote sandbox 为 OnePagent 提供可选的隔离运行环境，用来承载较重的代码任务，同时保持应用本身仍是单文件静态页面。支持 **Daytona** 和 **E2B**（兼容 E2B 协议的服务可通过 `E2B_DOMAIN` / `E2B_API_URL` 接入），在 设置 → Code Sandbox 中配置。
 
 ---
 

@@ -120,7 +120,7 @@ The agent can also use `SkillManager` to list, install, update, enable/disable, 
 
 ## Remote Sandbox
 
-Remote sandbox gives OnePagent an optional isolated runtime for code-heavy work while keeping the app itself a single static HTML file.
+Remote sandbox gives OnePagent an optional isolated runtime for code-heavy work while keeping the app itself a single static HTML file. Supported platforms: **Daytona** and **E2B** (including E2B-compatible services via `E2B_DOMAIN` / `E2B_API_URL`). Configure under Settings → Code Sandbox.
 
 ---
 

@@ -177,7 +177,7 @@ async function testConcurrentToolUi() {
 async function testDaytonaReconcile() {
   const remoteWrap = slice('async function _remoteWrap', 'function _parseBoxLine');
   assert.ok(remoteWrap.indexOf('if (before.incomplete)') < remoteWrap.indexOf('syncVfsToRemote'));
-  const listFiles = slice('async listFiles(', '// /process/execute uses timeout');
+  const listFiles = slice('async listFiles(', 'function _normalizeExecResult');
   assert.match(listFiles, /VFS_LIST_COMPLETE/);
   assert.doesNotMatch(listFiles, /\}\s*\|\s*head/);
   for (const [start, end] of [['async function toolReadRemote', 'async function toolWriteRemote'], ['async function toolEditRemote', 'async function toolRead(input)']]) {
@@ -237,12 +237,12 @@ async function testDaytonaReconcile() {
     _looksLikeText: () => true,
     _shouldSkipSyncPath: () => false,
     _isDaytonaOutputsPath: path => path === '/outputs' || path.startsWith('/outputs/'),
-    daytonaClient: {
+    sandboxClient: {
       listFiles: async () => ({ files: listed, incomplete: listingIncomplete, queryTruncated: false }),
       readFile: async () => { remoteReads++; return new TextEncoder().encode(remoteText); },
       execShell: async () => { remoteMutations++; return { exitCode: 0 }; },
     },
-    DAYTONA_WORKSPACE: '/home/daytona',
+    sandboxWorkspace: () => '/home/daytona',
     DAYTONA_SYNC_MAX_FILES: 2000,
     DAYTONA_SYNC_MAX_BYTES: 100 * 1024 * 1024,
     TextEncoder, TextDecoder, Date, Map, Set,
@@ -457,6 +457,71 @@ function testAutoCompactCooldown() {
   assert.equal(context.getAutoCompactCooldown([{ type: 'compaction', tokensAfter: 10000 }, { type: 'compaction', tokensAfter: 84000 }], snap(90000)).growth, 6000);
 }
 
-Promise.all([testAutoCompactCooldown(), testImageTokenEstimate(), testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
+async function testSandboxDispatcher() {
+  const calls = [];
+  const provider = name => ({
+    async ensureSandbox(convId) { calls.push(name + ':ensure'); context.window._daytonaSessions[convId] ||= { platform: name === 'daytona' ? undefined : name, sandboxId: name + '-1' }; return name + '-1'; },
+    async destroy(convId) { calls.push(name + ':destroy'); delete context.window._daytonaSessions[convId]; },
+    async execShell(convId, cmd, opts) { calls.push(name + ':exec:' + cmd + ':' + (opts.cwd || '')); return { stdout: '', stderr: '', exitCode: 0 }; },
+  });
+  let platform = 'daytona';
+  const context = {
+    window: { _daytonaSessions: {} },
+    getSandboxConfig: () => ({ platform }),
+    DAYTONA_WORKSPACE: '/home/daytona', E2B_WORKSPACE: '/home/user', DAYTONA_OUTPUTS_VFS_PREFIX: '/outputs',
+    DAYTONA_SYNC_MAX_FILES: 2000, _daytonaShellQuote: v => `'${v}'`, _daytonaAncestorPaths: () => new Set(),
+    _isDaytonaOutputsPath: () => false, _shouldSkipSyncPath: () => false, Date, Math, Set, Promise,
+  };
+  vm.createContext(context);
+  vm.runInContext(slice('// ── Sandbox dispatcher', 'function _normalizeExecResult') + '\nglobalThis.sandboxClient = sandboxClient; globalThis.sandboxWorkspace = sandboxWorkspace;', context);
+  context.daytonaClient = provider('daytona');
+  context.e2bClient = provider('e2b');
+  vm.runInContext('daytonaClient = globalThis.daytonaClient; e2bClient = globalThis.e2bClient;', context);
+  const sc = context.sandboxClient;
+  await sc.execShell('c', 'ls');
+  assert.deepEqual(calls.splice(0), ['daytona:ensure', 'daytona:exec:ls:']);
+  assert.equal(context.sandboxWorkspace(), '/home/daytona');
+  // Switching platform kills the Daytona sandbox before creating an E2B one.
+  platform = 'e2b';
+  assert.equal(context.sandboxWorkspace(), '/home/user');
+  await sc.execShell('c', 'pwd');
+  assert.deepEqual(calls.splice(0), ['daytona:destroy', 'e2b:ensure', 'e2b:exec:pwd:']);
+  // The neutral file listing runs through the active provider in its workspace.
+  await sc.listFiles('c', []);
+  assert.equal(calls.filter(x => x.startsWith('e2b:exec:')).length, 1);
+  assert.ok(calls.find(x => x.startsWith('e2b:exec:')).endsWith(':/home/user'));
+  calls.length = 0;
+  await sc.destroyAll();
+  assert.deepEqual(calls, ['e2b:destroy']);
+}
+
+function testRemoteSandboxHidesRuntimeTools() {
+  let remote = false;
+  const names = ['Bash', 'Read', 'PythonExec', 'JSExec', 'NodeExec', 'VfsToPyodide', 'PyodideToVfs', 'Off'];
+  const context = {
+    isRemoteSandbox: () => remote,
+    disabledTools: new Set(['Off']),
+    allToolsAnthropic: names.map(name => ({ name })),
+    allToolsOpenAI: names.map(name => ({ type: 'function', function: { name } })),
+    memIsEnabled: () => true,
+    SUB_AGENT_ALLOWED_TOOLS: ['Read'],
+    Set,
+  };
+  vm.createContext(context);
+  vm.runInContext(slice('const REMOTE_SANDBOX_HIDDEN_TOOLS', 'function rebuildToolDefs'), context);
+  vm.runInContext(slice('function getSubAgentAllowedToolNames', 'function getSubAgentSystemPrompt'), context);
+  const a = () => Array.from(context.getEnabledToolsAnthropic(), t => t.name);
+  const o = () => Array.from(context.getEnabledToolsOpenAI(), t => t.function.name);
+  assert.deepEqual(a(), ['Bash', 'Read', 'PythonExec', 'JSExec', 'NodeExec', 'VfsToPyodide', 'PyodideToVfs']);
+  remote = true;
+  assert.deepEqual(a(), ['Bash', 'Read']);
+  assert.deepEqual(o(), ['Bash', 'Read']);
+  const role = { allowedTools: ['Bash', 'PythonExec', 'NodeExec', 'Read'] };
+  assert.deepEqual(Array.from(context.getSubAgentAllowedToolNames(role)), ['Bash', 'Read']);
+  remote = false;
+  assert.deepEqual(Array.from(context.getSubAgentAllowedToolNames(role)), ['Bash', 'PythonExec', 'NodeExec', 'Read']);
+}
+
+Promise.all([testRemoteSandboxHidesRuntimeTools(), testSandboxDispatcher(), testAutoCompactCooldown(), testImageTokenEstimate(), testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
   .then(() => console.log('regressions: ok'))
   .catch((error) => { console.error(error); process.exitCode = 1; });
