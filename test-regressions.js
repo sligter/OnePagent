@@ -418,6 +418,26 @@ function testToolResultCap() {
   assert.ok(context.estimateTokenCountFromText(context.capToolResultForModel(big)) <= 3000 + 200);
 }
 
-Promise.all([testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
+function testImageTokenEstimate() {
+  const context = { atob, Uint8Array };
+  vm.createContext(context);
+  vm.runInContext(slice('function rememberBoundedMapValue', 'function genEntryId'), context);
+  vm.runInContext(slice('const IMAGE_TOKENS_FALLBACK', 'function estimateOpenAIRequestTokens'), context);
+  const b64 = bytes => Buffer.from(bytes).toString('base64');
+  const png = (w, h) => { const b = Buffer.alloc(33); Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20); return b; };
+  const est = data => context.estimateImageBlockTokens({ type: 'image', source: { data } });
+  assert.equal(est(b64(png(800, 600))), 640);
+  assert.equal(est(b64(png(4000, 4000))), 1600); // capped after fitting to 1568px
+  assert.equal(context.estimateImageBlockTokens({ type: 'image_url', image_url: { url: 'data:image/png;base64,' + b64(png(300, 200)) } }), 80);
+  // JPEG whose SOF0 sits after a ~60KB APP1 (EXIF) segment.
+  const app1 = Buffer.alloc(60000); app1.writeUInt16BE(60000, 0);
+  const sof = Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0x20]); // 800x600
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe1]), app1, sof, Buffer.alloc(16)]);
+  assert.equal(est(b64(jpeg)), 640);
+  assert.equal(est(b64(Buffer.from('not an image'))), 1600);
+  assert.equal(context.estimateImageBlockTokens({ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }), 1600);
+}
+
+Promise.all([testImageTokenEstimate(), testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
   .then(() => console.log('regressions: ok'))
   .catch((error) => { console.error(error); process.exitCode = 1; });

@@ -15849,6 +15849,58 @@ function estimateTokenCountFromText(text) {
   const ascii = text.replace(/[\u3400-\u9fff\uf900-\ufaff]/g, '');
   return Math.ceil(cjk * 1.35 + ascii.length / 4);
 }
+// Image tokens from pixel size (Anthropic's ~w*h/750 after fitting the long edge
+// to 1568px, ≈1600 max; a reasonable upper-bound estimate for other providers).
+const IMAGE_TOKENS_FALLBACK = 1600;
+const _imageTokenCache = new Map();
+function readImageSizeFromBytes(b) {
+  const u16be = i => (b[i] << 8) | b[i + 1], u16le = i => b[i] | (b[i + 1] << 8), u24le = i => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+  if (b.length >= 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: (u16be(16) << 16) | u16be(18), h: (u16be(20) << 16) | u16be(22) };
+  if (b.length >= 10 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46) return { w: u16le(6), h: u16le(8) };
+  if (b.length >= 30 && b[0] === 0x52 && b[1] === 0x49 && b[8] === 0x57 && b[9] === 0x45) {
+    const tag = String.fromCharCode(b[12], b[13], b[14], b[15]);
+    if (tag === 'VP8X') return { w: u24le(24) + 1, h: u24le(27) + 1 };
+    if (tag === 'VP8L') return { w: (b[21] | ((b[22] & 0x3f) << 8)) + 1, h: (((b[22] >> 6) | (b[23] << 2) | ((b[24] & 0x0f) << 10))) + 1 };
+    if (tag === 'VP8 ') return { w: u16le(26) & 0x3fff, h: u16le(28) & 0x3fff };
+  }
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xd8) {
+    for (let i = 2; i + 9 < b.length;) {
+      if (b[i] !== 0xff) { i++; continue; }
+      const marker = b[i + 1];
+      if (marker === 0xff) { i++; continue; }
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return { w: u16be(i + 7), h: u16be(i + 5) };
+      i += 2 + u16be(i + 2);
+    }
+  }
+  return null;
+}
+function estimateImageTokensFromBase64(data) {
+  data = String(data || '');
+  if (!data) return 0;
+  const key = `${data.length}:${data.slice(0, 48)}:${data.slice(-48)}`;
+  if (_imageTokenCache.has(key)) return _imageTokenCache.get(key);
+  let tokens = IMAGE_TOKENS_FALLBACK;
+  try {
+    // JPEG SOF can sit after EXIF/thumbnail segments, so decode up to ~384KB.
+    const head = data.slice(0, 512 * 1024).replace(/[^A-Za-z0-9+/]/g, '');
+    const bin = atob(head.slice(0, head.length - (head.length % 4)));
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const size = readImageSizeFromBytes(bytes);
+    if (size && size.w > 0 && size.h > 0) {
+      const scale = Math.min(1, 1568 / Math.max(size.w, size.h));
+      tokens = Math.max(1, Math.min(IMAGE_TOKENS_FALLBACK, Math.ceil((size.w * scale) * (size.h * scale) / 750)));
+    }
+  } catch {}
+  return rememberBoundedMapValue(_imageTokenCache, key, tokens, 200);
+}
+function estimateImageBlockTokens(block) {
+  if (block?.type === 'image') return block.source?.data ? estimateImageTokensFromBase64(block.source.data) : IMAGE_TOKENS_FALLBACK;
+  const url = typeof block?.image_url === 'string' ? block.image_url : block?.image_url?.url || '';
+  const m = /^data:[^;,]+;base64,/i.exec(url);
+  return m ? estimateImageTokensFromBase64(url.slice(m[0].length)) : IMAGE_TOKENS_FALLBACK;
+}
 function estimateOpenAIRequestTokens(body) {
   if (!body || !Array.isArray(body.messages)) return 0;
   let total = 0;
@@ -15858,7 +15910,7 @@ function estimateOpenAIRequestTokens(body) {
     else if (Array.isArray(msg.content)) {
       for (const block of msg.content) {
         if (block?.type === 'text') total += estimateTokenCountFromText(block.text || '');
-        else if (block?.type === 'image_url' || block?.type === 'image') total += 255;
+        else if (block?.type === 'image_url' || block?.type === 'image') total += estimateImageBlockTokens(block);
         else total += estimateTokenCountFromText(JSON.stringify(block || {}));
       }
     }
@@ -15883,7 +15935,7 @@ function estimateContentTokens(content) {
     else if (block.type === 'text') total += estimateTokenCountFromText(block.text || '');
     else if (block.type === 'tool_result') total += estimateTokenCountFromText(typeof block.content === 'string' ? block.content : JSON.stringify(block.content || '')) + 24;
     else if (block.type === 'tool_use') total += estimateAnyTokenCount(block.input) + estimateTokenCountFromText(block.name || '') + 24;
-    else if (block.type === 'image' || block.type === 'image_url') total += 255;
+    else if (block.type === 'image' || block.type === 'image_url') total += estimateImageBlockTokens(block);
     else if (block.type === 'reasoning') total += estimateTokenCountFromText(block.reasoning_content || block.text || '');
     else total += estimateAnyTokenCount(block);
   }
