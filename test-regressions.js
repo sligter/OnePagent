@@ -438,6 +438,25 @@ function testImageTokenEstimate() {
   assert.equal(context.estimateImageBlockTokens({ type: 'image_url', image_url: { url: 'https://example.com/a.png' } }), 1600);
 }
 
-Promise.all([testImageTokenEstimate(), testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
+function testAutoCompactCooldown() {
+  const context = { CONTEXT_AUTO_COMPACT_MIN_GROWTH_RATIO: 0.10 };
+  vm.createContext(context);
+  vm.runInContext(slice('function getAutoCompactCooldown', 'async function checkAndCompact'), context);
+  const snap = total => ({ totalEstimatedTokens: total, effectiveContextTokens: 100000 });
+  const msg = { type: 'message' };
+  // No prior compaction, or a reset/legacy compaction without tokensAfter: no cooldown.
+  assert.equal(context.getAutoCompactCooldown([msg], snap(90000)), null);
+  assert.equal(context.getAutoCompactCooldown([{ type: 'compaction', trigger: 'manual_reset' }, msg], snap(90000)), null);
+  // Overhead-dominated: compaction left 80k, now 85k (< +10k) → skip.
+  const cd = context.getAutoCompactCooldown([{ type: 'compaction', tokensAfter: 80000 }, msg], snap(85000));
+  assert.equal(cd.growth, 5000);
+  assert.equal(cd.minGrowth, 10000);
+  // Enough growth since last compaction → allow.
+  assert.equal(context.getAutoCompactCooldown([{ type: 'compaction', tokensAfter: 80000 }, msg], snap(91000)), null);
+  // Only the latest compaction counts.
+  assert.equal(context.getAutoCompactCooldown([{ type: 'compaction', tokensAfter: 10000 }, { type: 'compaction', tokensAfter: 84000 }], snap(90000)).growth, 6000);
+}
+
+Promise.all([testAutoCompactCooldown(), testImageTokenEstimate(), testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
   .then(() => console.log('regressions: ok'))
   .catch((error) => { console.error(error); process.exitCode = 1; });

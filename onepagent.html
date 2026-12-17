@@ -3423,6 +3423,7 @@ const CONTEXT_AUTO_COMPACT_RATIO = 0.75;
 const CONTEXT_CRITICAL_RATIO = 0.90;
 const CONTEXT_MICRO_COMPACT_MIN_TOKENS = 2400;
 const CONTEXT_RECENT_MESSAGE_PROTECT_COUNT = 6;
+const CONTEXT_AUTO_COMPACT_MIN_GROWTH_RATIO = 0.10;
 const TOOL_RESULT_MAX_TOKENS = 12000;
 const TOOL_RESULT_MAX_WINDOW_RATIO = 0.15;
 const MODEL_CONTEXTS = { ...(((ACTIVE_PROVIDER && ACTIVE_PROVIDER.model_contexts) || CFG.model_contexts || {})) };
@@ -16334,16 +16335,34 @@ function isContextLengthError(status, text, error) {
   return /context_length|context length|prompt too long|maximum context|context window|token limit|too many tokens|max.*tokens|input.*too long/.test(haystack);
 }
 
+// After an auto compaction, wait until context has grown again by a meaningful
+// amount. Otherwise, when system prompt + tools + kept tail alone stay above the
+// threshold, every loop iteration would pay for another summarization call.
+function getAutoCompactCooldown(chain, snapshot) {
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const entry = chain[i];
+    if (entry.type !== 'compaction') continue;
+    if (!Number.isFinite(entry.tokensAfter)) return null;
+    const minGrowth = Math.max(2000, Math.floor((snapshot.effectiveContextTokens || 0) * CONTEXT_AUTO_COMPACT_MIN_GROWTH_RATIO));
+    const growth = (snapshot.totalEstimatedTokens || 0) - entry.tokensAfter;
+    return growth < minGrowth ? { growth, minGrowth, tokensAfter: entry.tokensAfter } : null;
+  }
+  return null;
+}
+
 async function checkAndCompact() {
   const run = currentRunContext;
   const snapshot = await buildContextSnapshot(undefined, undefined, { run });
   if (run) activateConversationRun(run);
   applyContextSnapshot(snapshot);
   renderContextSnapshotUI(snapshot);
-  if (snapshot.fillRatio >= CONTEXT_AUTO_COMPACT_RATIO) {
-    appendSystemMsg(`Context approaching limit (${Math.round(snapshot.fillRatio * 100)}%). Auto-compacting...`, run);
-    await compactMemory({ trigger: 'auto', snapshot });
+  const pct = Math.round(snapshot.fillRatio * 100);
+  const cooldown = snapshot.fillRatio >= CONTEXT_AUTO_COMPACT_RATIO ? getAutoCompactCooldown(getEntryChain(activeEntryId), snapshot) : null;
+  if (snapshot.fillRatio >= CONTEXT_AUTO_COMPACT_RATIO && !cooldown) {
+    await compactMemory({ trigger: 'auto', snapshot, notice: `Context approaching limit (${pct}%). Auto-compacting...` });
     if (run) activateConversationRun(run);
+  } else if (cooldown) {
+    logMemEntry('compact', `Context ${pct}% full, but only +${formatTokenCount(Math.max(0, cooldown.growth))} since last compaction (needs +${formatTokenCount(cooldown.minGrowth)}); system prompt/tools may dominate. Skipping auto-compact.`, run);
   } else if (snapshot.fillRatio >= CONTEXT_WARNING_RATIO) {
     logMemEntry(snapshot.fillRatio >= CONTEXT_CRITICAL_RATIO ? 'compact' : 'read', `Context ${Math.round(snapshot.fillRatio * 100)}% full; output reserve ${formatTokenCount(snapshot.outputReserveTokens)}`);
   }
@@ -16439,7 +16458,7 @@ async function compactMemory(options = {}) {
   const firstKeptEntryId = keptEntries[0]?.id || null;
   const leadId = chain[chain.length - 1]?.id;
   logMemEntry('compact', 'Compacting via LLM...', run);
-  appendSystemMsg('Summarizing conversation history via LLM...', run);
+  appendSystemMsg(options.notice || 'Summarizing conversation history via LLM...', run);
 
   const toCompact = toCompactEntries.map(projectEntryToMessage).filter(Boolean);
   let transcript = toCompact.map(m => {
@@ -16495,7 +16514,7 @@ async function compactMemory(options = {}) {
     logMemEntry('compact', 'LLM summary generated', run);
   }
 
-  appendSessionEntry('compaction', {
+  const compactionEntry = appendSessionEntry('compaction', {
     summary,
     firstKeptEntryId,
     tokensBefore: options.snapshot?.totalEstimatedTokens ?? contextTokens,
@@ -16506,6 +16525,7 @@ async function compactMemory(options = {}) {
   rebuildConversation();
   if (run) snapshotConversationRunState(run);
   const afterSnapshot = await buildContextSnapshot(undefined, undefined, { run });
+  compactionEntry.tokensAfter = Math.max(0, Number(afterSnapshot.totalEstimatedTokens) || 0);
   if (!reactivate()) return true;
   applyContextSnapshot(afterSnapshot);
   logMemEntry('compact', `Compacted ${toCompact.length} messages → summary; kept ${keptEntries.length}`, run);
