@@ -124,6 +124,19 @@ Remote sandbox gives OnePagent an optional isolated runtime for code-heavy work 
 
 ---
 
+## Local Project (no sandbox)
+
+Run a zero-dependency local MCP server to let the agent read, edit, and (optionally) run commands in a folder on your machine:
+
+```bash
+node local-mcp/server.mjs --root /path/to/project            # files only
+node local-mcp/server.mjs --root /path/to/project --allow-shell  # + commands, each confirmed in the terminal
+```
+
+In OnePagent → MCP, add a `streamable_http` server at `http://127.0.0.1:8765/mcp` with the printed token. Access is limited to `--root`, the token, and allowed origins; run `--help` for options. The model sees your real files, so keep secrets out of the root.
+
+---
+
 ## Deploy
 
 OnePagent is a pure static site — runs on any static host:
