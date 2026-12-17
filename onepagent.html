@@ -3423,6 +3423,8 @@ const CONTEXT_AUTO_COMPACT_RATIO = 0.75;
 const CONTEXT_CRITICAL_RATIO = 0.90;
 const CONTEXT_MICRO_COMPACT_MIN_TOKENS = 2400;
 const CONTEXT_RECENT_MESSAGE_PROTECT_COUNT = 6;
+const TOOL_RESULT_MAX_TOKENS = 12000;
+const TOOL_RESULT_MAX_WINDOW_RATIO = 0.15;
 const MODEL_CONTEXTS = { ...(((ACTIVE_PROVIDER && ACTIVE_PROVIDER.model_contexts) || CFG.model_contexts || {})) };
 const MODEL_REASONING_CONTENT = { ...normalizeReasoningContentModelsMap((ACTIVE_PROVIDER && ACTIVE_PROVIDER.reasoning_content_models) || CFG.reasoning_content_models || {}) };
 let currentMaxContextTokens = DEFAULT_MAX_CONTEXT_TOKENS;
@@ -13645,9 +13647,10 @@ async function runSubAgentLoop({ run, task, context, maxSteps, roleConfig, model
     for (const tu of toolUses) {
       const toolResult = await executeSubAgentTool(tu.name, tu.input, run, roleConfig);
       if (convRun) activateConversationRun(convRun);
+      const modelOut = capToolResultForModel(toolResult.output);
       toolResults.push(PROVIDER === 'anthropic_compat'
-        ? { type: 'tool_result', tool_use_id: tu.id, content: toolResult.output, is_error: toolResult.isError || undefined }
-        : { type: 'tool_result', tool_use_id: tu.id, content: toolResult.output });
+        ? { type: 'tool_result', tool_use_id: tu.id, content: modelOut, is_error: toolResult.isError || undefined }
+        : { type: 'tool_result', tool_use_id: tu.id, content: modelOut });
     }
     subMessages.push({ role: 'user', content: toolResults });
     // Handoff signal: the worker called SwarmHandoff this step. Unwind immediately so the
@@ -15953,6 +15956,22 @@ function truncateMiddleText(text, maxChars = 1800) {
   const tail = Math.max(0, maxChars - head - 80);
   return `${text.slice(0, head)}\n\n[... ${text.length - head - tail} chars compacted ...]\n\n${text.slice(-tail)}`;
 }
+// Cap a tool output before it enters model context. The UI card keeps the full
+// output; only the conversation copy is trimmed (head + tail kept).
+function getToolResultMaxTokens() {
+  return Math.max(2000, Math.min(TOOL_RESULT_MAX_TOKENS, Math.floor(getEffectiveContextWindowTokens() * TOOL_RESULT_MAX_WINDOW_RATIO)));
+}
+function capToolResultText(text, maxTokens) {
+  const tokens = estimateTokenCountFromText(text);
+  if (tokens <= maxTokens) return text;
+  const kept = truncateMiddleText(text, Math.max(1000, Math.floor(text.length * maxTokens / tokens)));
+  return `[Output truncated for context: ~${formatTokenCount(tokens)} → ~${formatTokenCount(maxTokens)} tokens. Re-run with narrower scope (Read offset/limit, Grep, head/tail, or write to a file) to see the omitted middle.]\n${kept}`;
+}
+function capToolResultForModel(content, maxTokens = getToolResultMaxTokens()) {
+  if (typeof content === 'string') return capToolResultText(content, maxTokens);
+  if (Array.isArray(content)) return content.map(b => b?.type === 'text' && typeof b.text === 'string' ? { ...b, text: capToolResultText(b.text, maxTokens) } : b);
+  return content;
+}
 function compactLargeToolResultContent(content, metadata = {}) {
   const text = typeof content === 'string' ? content : JSON.stringify(content || '');
   const before = estimateTokenCountFromText(text);
@@ -17127,7 +17146,8 @@ async function _runAgentLoop(userText, options = {}) {
           } else {
             appendToolCard(msgEl, tu, out, isErr, liveEntry?.el || null, run);
           }
-          return PROVIDER === 'anthropic_compat' ? { type: 'tool_result', tool_use_id: tu.id, content: out, is_error: isErr || undefined } : { type: 'tool_result', tool_use_id: tu.id, content: out };
+          const modelOut = capToolResultForModel(out);
+          return PROVIDER === 'anthropic_compat' ? { type: 'tool_result', tool_use_id: tu.id, content: modelOut, is_error: isErr || undefined } : { type: 'tool_result', tool_use_id: tu.id, content: modelOut };
         };
         // Walk the tool_use blocks in order. Contiguous SwarmSpawn calls are executed in PARALLEL
         // (chunked by swarmSettings.maxConcurrency) — this is the key swarm fanout primitive.

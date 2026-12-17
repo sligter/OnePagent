@@ -398,6 +398,26 @@ function testCompactionRegion() {
   assert.deepEqual(ids(context.selectRecentEntriesByTokenBudget(entries, 10).keptEntries), ['t', 'big', 'res', 'last']);
 }
 
-Promise.all([testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
+function testToolResultCap() {
+  const context = { getEffectiveContextWindowTokens: () => 100000, TOOL_RESULT_MAX_TOKENS: 12000, TOOL_RESULT_MAX_WINDOW_RATIO: 0.15 };
+  vm.createContext(context);
+  vm.runInContext(slice('function formatTokenCount', 'function extractTokenDetailCount'), context);
+  vm.runInContext(slice('function estimateTokenCountFromText', 'function estimateOpenAIRequestTokens'), context);
+  vm.runInContext(slice('function truncateMiddleText', 'function compactLargeToolResultContent'), context);
+  assert.equal(context.capToolResultForModel('small'), 'small');
+  const big = 'HEAD' + 'x'.repeat(400000) + 'TAIL';
+  const capped = context.capToolResultForModel(big);
+  assert.ok(capped.startsWith('[Output truncated for context'));
+  assert.ok(capped.includes('HEAD') && capped.endsWith('TAIL'));
+  assert.ok(context.estimateTokenCountFromText(capped) <= 12000 + 200);
+  const blocks = context.capToolResultForModel([{ type: 'text', text: big }, { type: 'image', source: { data: 'x'.repeat(400000) } }]);
+  assert.ok(blocks[0].text.length < big.length);
+  assert.equal(blocks[1].source.data.length, 400000);
+  // Small context windows get a proportionally smaller cap.
+  context.getEffectiveContextWindowTokens = () => 20000;
+  assert.ok(context.estimateTokenCountFromText(context.capToolResultForModel(big)) <= 3000 + 200);
+}
+
+Promise.all([testToolResultCap(), testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
   .then(() => console.log('regressions: ok'))
   .catch((error) => { console.error(error); process.exitCode = 1; });
