@@ -2,7 +2,7 @@
 // OnePagent local MCP server: lets the browser agent work on a local project
 // folder without a sandbox. Zero dependencies (Node >= 18).
 //
-//   node local-mcp/server.mjs --root D:/code/my-project [--allow-shell] [--read-only]
+//   node local-mcp/server.mjs --root D:/code/my-project [--allow-shell [--shell bash|cmd|powershell]] [--read-only]
 //
 // Then in OnePagent → MCP → add server: type streamable_http,
 // url http://127.0.0.1:8765/mcp, token = the one printed at startup.
@@ -31,6 +31,7 @@ function parseArgs(argv) {
     else if (a === '--token') out.token = next();
     else if (a === '--origin') out.origins.push(next());
     else if (a === '--allow-shell') out.allowShell = true;
+    else if (a === '--shell') out.shell = next();
     else if (a === '--no-confirm') out.noConfirm = true;
     else if (a === '--read-only') out.readOnly = true;
     else if (a === '-h' || a === '--help') { console.log(HELP); process.exit(0); }
@@ -44,6 +45,7 @@ const HELP = `Usage: node local-mcp/server.mjs --root <dir> [options]
   --token <t>       Bearer token (default: env ONEPAGENT_MCP_TOKEN or random)
   --origin <url>    Extra allowed browser origin (repeatable; "null" for file://)
   --allow-shell     Enable local_run_command
+  --shell <s>       auto (default: Git Bash on Windows, bash elsewhere) | bash | cmd | powershell | <path>
   --no-confirm      Run shell commands without terminal confirmation (risky)
   --read-only       Disable write/edit tools`;
 function die(msg) { console.error(msg); process.exit(1); }
@@ -58,6 +60,7 @@ const ALLOWED_ORIGINS = new Set(['https://onepagent.top', ...args.origins]);
 const LOCAL_ORIGIN_RE = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const IS_WIN = process.platform === 'win32';
+const SHELL = resolveShell(args.shell || 'auto');
 const MAX_BODY = 20 * 1024 * 1024;
 const MAX_READ_CHARS = 200_000;
 const MAX_CMD_OUTPUT = 200_000;
@@ -146,6 +149,40 @@ function confirmInTerminal(question) {
   }));
   confirmChain = p.catch(() => {});
   return p;
+}
+// Shell used by local_run_command. On Windows, System32/WindowsApps bash.exe are
+// WSL launchers (a different filesystem), so Git Bash is located via git.exe.
+function isFile(p) { try { return fss.statSync(p).isFile(); } catch { return false; } }
+function findGitBash() {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+    .filter(d => !/\\windows\\system32|windowsapps/i.test(d));
+  const cands = [];
+  for (const d of dirs) if (isFile(path.join(d, 'git.exe'))) {
+    const gitRoot = path.basename(path.dirname(d)).toLowerCase() === 'mingw64' ? path.resolve(d, '..', '..') : path.resolve(d, '..');
+    cands.push(path.join(gitRoot, 'bin', 'bash.exe'), path.join(gitRoot, 'usr', 'bin', 'bash.exe'));
+  }
+  cands.push('C:\\Program Files\\Git\\bin\\bash.exe', 'C:\\Program Files (x86)\\Git\\bin\\bash.exe');
+  if (process.env.LOCALAPPDATA) cands.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Git', 'bin', 'bash.exe'));
+  for (const d of dirs) cands.push(path.join(d, 'bash.exe'));
+  return cands.find(isFile) || null;
+}
+function resolveShell(choice) {
+  const c = String(choice).toLowerCase();
+  const bashLike = file => ({ label: `bash (${file})`, name: 'bash', file, args: cmd => ['-c', cmd] });
+  if (c === 'cmd') return { label: 'cmd.exe', name: 'cmd.exe', file: null };
+  if (c === 'powershell' || c === 'pwsh') return { label: c, name: 'PowerShell', file: c === 'pwsh' ? 'pwsh' : 'powershell.exe', args: cmd => ['-NoProfile', '-NonInteractive', '-Command', cmd] };
+  if (c === 'auto' || c === 'bash' || c === 'sh') {
+    if (IS_WIN) {
+      const gitBash = findGitBash();
+      if (gitBash) return bashLike(gitBash);
+      if (c !== 'auto') die('Git Bash not found. Install Git for Windows or pass --shell <path-to-bash.exe>.');
+      return { label: 'cmd.exe (Git Bash not found)', name: 'cmd.exe', file: null };
+    }
+    if (c === 'sh') return bashLike('/bin/sh');
+    return bashLike(isFile('/bin/bash') ? '/bin/bash' : '/bin/sh');
+  }
+  if (!isFile(choice)) die(`Shell not found: ${choice}`);
+  return bashLike(choice);
 }
 function killTree(child) {
   if (IS_WIN) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], () => {});
@@ -258,7 +295,7 @@ const TOOLS = [
     name: 'local_run_command',
     shell: true,
     write: true,
-    description: `Run a shell command in the local project (${IS_WIN ? 'cmd.exe' : '/bin/sh'}). The user may have to approve it in the server terminal. Returns exit code and combined output.`,
+    description: `Run a ${SHELL.name} command in the local project${SHELL.name === 'bash' && IS_WIN ? ' (Git Bash on Windows: use POSIX syntax and /c/... or relative paths)' : ''}. The user may have to approve it in the server terminal. Returns exit code and combined output.`,
     inputSchema: { type: 'object', properties: { command: { type: 'string' }, cwd: { type: 'string', description: 'Working directory relative to root (default root)' }, timeout_sec: { type: 'integer', description: 'Default 120, max 1800' } }, required: ['command'] },
     async run({ command, cwd = '.', timeout_sec = 120 }) {
       if (typeof command !== 'string' || !command.trim()) throw new Error('command is required');
@@ -270,7 +307,8 @@ const TOOLS = [
       log(`run: ${command}`);
       const timeoutMs = Math.max(1, Math.min(1800, timeout_sec | 0)) * 1000;
       return await new Promise(resolve => {
-        const child = spawn(command, { cwd: dir, shell: true, windowsHide: true, detached: !IS_WIN, env: process.env });
+        const opts = { cwd: dir, windowsHide: true, detached: !IS_WIN, env: process.env };
+        const child = SHELL.file ? spawn(SHELL.file, SHELL.args(command), opts) : spawn(command, { ...opts, shell: true });
         const chunks = [];
         let size = 0, timedOut = false;
         const onData = d => { if (size < MAX_CMD_OUTPUT * 4) { chunks.push(d); size += d.length; } };
@@ -383,7 +421,7 @@ server.listen(PORT, '127.0.0.1', () => {
   Token:  ${TOKEN}
   Root:   ${ROOT}
   Tools:  ${TOOLS.map(t => t.name).join(', ')}
-  Shell:  ${args.allowShell ? (args.noConfirm ? 'ON, no confirmation' : 'ON, confirm each command here') : 'off (--allow-shell to enable)'}
+  Shell:  ${args.allowShell ? `${SHELL.label}, ${args.noConfirm ? 'no confirmation' : 'confirm each command here'}` : 'off (--allow-shell to enable)'}
   Origins: ${[...ALLOWED_ORIGINS].join(', ')}, http://localhost:*, http://127.0.0.1:*`);
 });
 server.on('error', e => die(`Server error: ${e.message}`));

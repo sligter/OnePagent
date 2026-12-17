@@ -131,7 +131,7 @@ Remote sandbox 为 OnePagent 提供可选的隔离运行环境，用来承载较
 
 ```bash
 node local-mcp/server.mjs --root /path/to/project            # 仅文件
-node local-mcp/server.mjs --root /path/to/project --allow-shell  # 加命令，每条需在终端确认
+node local-mcp/server.mjs --root /path/to/project --allow-shell  # 加 bash 命令（Windows 用 Git Bash，可 --shell cmd|powershell），每条需终端确认
 ```
 
 在 OnePagent → MCP 中添加 `streamable_http` 服务：`http://127.0.0.1:8765/mcp`，填入启动时打印的 token。访问限定在 `--root` 内，并校验 token 和来源；更多选项见 `--help`。模型会读到真实文件，密钥等敏感内容不要放在该目录下。
