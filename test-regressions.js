@@ -366,6 +366,38 @@ async function testDaytonaReconcile() {
   assert.equal(resolve('/outputs/new.txt', owner).content, 'x');
 }
 
-Promise.all([testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
+function testCompactionRegion() {
+  const context = { estimateSessionEntryTokens: e => e.cost || 1 };
+  vm.createContext(context);
+  vm.runInContext(slice('function selectRecentEntriesByTokenBudget', 'async function compactMemory'), context);
+  const m = (id, extra = {}) => ({ id, type: 'message', role: 'user', content: id, ...extra });
+  const ids = list => Array.from(list, e => e.id);
+
+  let r = context.selectCompactionRegion([m('a'), m('b')]);
+  assert.equal(r.previousSummary, '');
+  assert.deepEqual(ids(r.entries), ['a', 'b']);
+
+  // Second compaction starts at the previous kept tail and carries the old summary.
+  r = context.selectCompactionRegion([m('a'), m('b'), m('c'), { id: 'k', type: 'compaction', summary: 'S1', firstKeptEntryId: 'b' }, m('d')]);
+  assert.equal(r.previousSummary, 'S1');
+  assert.deepEqual(ids(r.entries), ['b', 'c', 'd']);
+
+  // A manual reset must not let pre-reset history back in.
+  r = context.selectCompactionRegion([m('a'), m('b'), { id: 'k', type: 'compaction', summary: 'reset', firstKeptEntryId: null, trigger: 'manual_reset' }, m('c')]);
+  assert.equal(r.previousSummary, '');
+  assert.deepEqual(ids(r.entries), ['c']);
+
+  // A pulled-in tool pair keeps the tail contiguous (no entry both summarized and kept).
+  const entries = [
+    m('u0'),
+    m('t', { role: 'assistant', content: [{ type: 'tool_use', id: 'x' }] }),
+    m('big', { cost: 100 }),
+    { id: 'res', type: 'tool_result', content: [{ type: 'tool_result', tool_use_id: 'x' }] },
+    m('last'),
+  ];
+  assert.deepEqual(ids(context.selectRecentEntriesByTokenBudget(entries, 10).keptEntries), ['t', 'big', 'res', 'last']);
+}
+
+Promise.all([testCompactionRegion(), testModelFetch(), testServiceWorkerBoundary(), testDaytonaReconcile(), testReasoningToolHistoryWithoutReasoningContent(), testConcurrentToolUi()])
   .then(() => console.log('regressions: ok'))
   .catch((error) => { console.error(error); process.exitCode = 1; });

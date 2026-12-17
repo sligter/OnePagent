@@ -16307,26 +16307,71 @@ function selectRecentEntriesByTokenBudget(entries, budgetTokens) {
       }
     }
   }
-  return { keptEntries: entries.filter(entry => selected.has(entry)), usedTokens: used };
+  // Keep a contiguous tail: a pulled-in tool pair can sit before the budget cut,
+  // and the projection keeps everything from firstKeptEntryId onward anyway.
+  const firstIdx = entries.findIndex(entry => selected.has(entry));
+  const keptEntries = firstIdx < 0 ? [] : entries.slice(firstIdx);
+  return { keptEntries, usedTokens: keptEntries.reduce((sum, e) => sum + Math.max(1, estimateSessionEntryTokens(e)), 0) };
+}
+
+// Entries still live in the model context: only what follows the last compaction
+// (its kept tail + newer entries). Earlier entries are already folded into its
+// summary, or intentionally dropped by a manual reset.
+function selectCompactionRegion(chain) {
+  let lastIdx = -1;
+  for (let i = chain.length - 1; i >= 0; i--) if (chain[i].type === 'compaction') { lastIdx = i; break; }
+  const isLive = entry => entry.type === 'message' || entry.type === 'tool_result' || entry.type === 'branch_summary';
+  if (lastIdx < 0) return { previousSummary: '', entries: chain.filter(isLive) };
+  const compaction = chain[lastIdx];
+  const firstKeptIdx = compaction.firstKeptEntryId ? chain.findIndex((e, i) => i < lastIdx && e.id === compaction.firstKeptEntryId) : -1;
+  const start = firstKeptIdx >= 0 ? firstKeptIdx : lastIdx + 1;
+  const previousSummary = compaction.trigger === 'manual_reset' ? '' : String(compaction.summary || '');
+  return { previousSummary, entries: chain.slice(start).filter(isLive) };
 }
 
 async function compactMemory(options = {}) {
-  const run = currentRunContext;
+  // Manual (button) compaction must target the visible conversation, not whatever
+  // background run currently owns the shared globals.
+  const manual = !options.trigger || options.trigger === 'manual';
+  let run = currentRunContext;
+  let convId = activeConvId;
+  if (manual) {
+    if (visibleConvId && conversationRuns.has(visibleConvId)) {
+      appendSystemMsg('This conversation is still running. Compact after it finishes.', conversationRuns.get(visibleConvId));
+      return false;
+    }
+    ensureVisibleConversationStateActive();
+    run = null;
+    convId = activeConvId;
+  }
+  // Re-point globals at the owning conversation after an await; false = it's gone/hidden.
+  const reactivate = () => {
+    if (run) { activateConversationRun(run); return true; }
+    if (!convId || visibleConvId !== convId) return false;
+    ensureVisibleConversationStateActive();
+    return activeConvId === convId;
+  };
+  const skip = reason => {
+    logMemEntry('compact', `Compaction skipped: ${reason}`, run);
+    if (manual) appendSystemMsg(`Nothing to compact: ${reason}.`);
+    return false;
+  };
   rebuildConversation();
-  if (conversation.length <= 6 || !activeEntryId || !sessionEntries.length) return;
-  logMemEntry('compact', 'Compacting via LLM...');
-  appendSystemMsg('Summarizing conversation history via LLM...', run);
+  if (!activeEntryId || !sessionEntries.length) return skip('empty conversation');
   const chain = getEntryChain(activeEntryId);
-  const messageEntries = chain.filter(entry => entry.type === 'message' || entry.type === 'tool_result');
+  const { previousSummary, entries: liveEntries } = selectCompactionRegion(chain);
+  if (liveEntries.length <= 6) return skip('too few messages since last compaction');
   const keepBudget = Math.max(2000, Math.min(20000, Math.floor((currentMaxContextTokens || DEFAULT_MAX_CONTEXT_TOKENS) * 0.25)));
-  const { keptEntries } = selectRecentEntriesByTokenBudget(messageEntries, keepBudget);
-  if (messageEntries.length <= keptEntries.length + 1) return;
-  const keptSet = new Set(keptEntries);
-  const firstKeptEntryId = keptEntries[0]?.id;
-  const toCompactEntries = messageEntries.filter(entry => entry.id !== firstKeptEntryId && !keptSet.has(entry));
-  const toCompact = toCompactEntries.map(entry => entry.type === 'message' ? { role: entry.role, content: entry.content } : { role: 'user', content: entry.content });
-  const summaryMessages = toCompact.map(m => {
-    const role = m.role;
+  const { keptEntries } = selectRecentEntriesByTokenBudget(liveEntries, keepBudget);
+  const toCompactEntries = liveEntries.slice(0, liveEntries.length - keptEntries.length);
+  if (!toCompactEntries.length) return skip('recent messages already fill the keep budget');
+  const firstKeptEntryId = keptEntries[0]?.id || null;
+  const leadId = chain[chain.length - 1]?.id;
+  logMemEntry('compact', 'Compacting via LLM...', run);
+  appendSystemMsg('Summarizing conversation history via LLM...', run);
+
+  const toCompact = toCompactEntries.map(projectEntryToMessage).filter(Boolean);
+  let transcript = toCompact.map(m => {
     let content;
     if (typeof m.content === 'string') content = m.content;
     else if (Array.isArray(m.content)) {
@@ -16337,36 +16382,46 @@ async function compactMemory(options = {}) {
         return '[data]';
       }).join('\n');
     } else content = '[data]';
-    return `[${role}] ${content}`;
+    return `[${m.role}] ${content}`;
   }).join('\n\n');
+  // Bound the summarizer input so the summary request itself can't overflow.
+  const inputBudget = Math.max(2000, Math.floor(getEffectiveContextWindowTokens() * 0.5) - estimateTokenCountFromText(previousSummary));
+  const transcriptTokens = estimateTokenCountFromText(transcript);
+  if (transcriptTokens > inputBudget) transcript = truncateMiddleText(transcript, Math.floor(transcript.length * inputBudget / transcriptTokens));
+  const userPrompt = previousSummary
+    ? `Merge the earlier summary with the newer conversation into one updated summary.\n\n[Earlier summary]\n${previousSummary}\n\n[Newer conversation]\n${transcript}`
+    : `Summarize this conversation:\n\n${transcript}`;
 
-  const systemPrompt = document.getElementById('contextEditor').value;
   let summaryBody;
   if (PROVIDER === 'anthropic_compat') {
-    summaryBody = { model: API_MODEL, max_tokens: ANTHROPIC_SUMMARY_MAX_TOKENS, system: 'You are a conversation summarizer. Produce a concise summary of the conversation below, preserving key decisions, code changes, file operations, and important context. Output ONLY the summary, no preamble.', messages: [{ role: 'user', content: `Summarize this conversation:\n\n${summaryMessages}` }] };
+    summaryBody = { model: API_MODEL, max_tokens: ANTHROPIC_SUMMARY_MAX_TOKENS, system: 'You are a conversation summarizer. Produce a concise summary of the conversation below, preserving key decisions, code changes, file operations, and important context. Output ONLY the summary, no preamble.', messages: [{ role: 'user', content: userPrompt }] };
   } else {
-    summaryBody = { model: API_MODEL, messages: [{ role: 'system', content: 'You are a conversation summarizer. Produce a concise summary preserving key decisions, code changes, file operations, and important context. Output ONLY the summary.' }, { role: 'user', content: `Summarize this conversation:\n\n${summaryMessages}` }] };
+    summaryBody = { model: API_MODEL, messages: [{ role: 'system', content: 'You are a conversation summarizer. Produce a concise summary preserving key decisions, code changes, file operations, and important context. Output ONLY the summary.' }, { role: 'user', content: userPrompt }] };
   }
 
   let summary;
   try {
     summaryBody.stream = false;
     const resp = await fetchWithRetry(getLLMUrl(), { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(summaryBody) });
-    if (run) activateConversationRun(run);
     if (resp.ok) {
       const data = await resp.json();
-      if (run) activateConversationRun(run);
+      if (!reactivate()) return false;
       totalTokens += extractUsageTotal(data.usage);
       if (PROVIDER === 'anthropic_compat') summary = (data.content || []).filter(b => b.type === 'text').map(b => b.text).join('');
       else summary = data.choices?.[0]?.message?.content || '';
     }
   } catch (e) { console.warn('LLM compact failed:', e); }
+  if (!reactivate()) return false;
+  // The conversation moved on during the await (e.g. user switched branch): don't
+  // graft a summary computed for a different head.
+  if (getEntryChain(activeEntryId).every(e => e.id !== leadId)) return skip('conversation changed during summarization');
 
   if (!summary) {
-    summary = toCompact.map(m => { const r = m.role; const c = typeof m.content === 'string' ? m.content.substring(0, 100) : '[tool data]'; return `[${r}] ${c}`; }).join('\n');
-    logMemEntry('compact', 'LLM summary failed, using simple truncation');
+    const fallback = toCompact.map(m => `[${m.role}] ${typeof m.content === 'string' ? m.content.substring(0, 100) : '[tool data]'}`).join('\n');
+    summary = (previousSummary ? `${previousSummary}\n\n` : '') + truncateMiddleText(fallback, 8000);
+    logMemEntry('compact', 'LLM summary failed, using simple truncation', run);
   } else {
-    logMemEntry('compact', 'LLM summary generated');
+    logMemEntry('compact', 'LLM summary generated', run);
   }
 
   appendSessionEntry('compaction', {
@@ -16380,11 +16435,13 @@ async function compactMemory(options = {}) {
   rebuildConversation();
   if (run) snapshotConversationRunState(run);
   const afterSnapshot = await buildContextSnapshot(undefined, undefined, { run });
-  if (run) activateConversationRun(run);
+  if (!reactivate()) return true;
   applyContextSnapshot(afterSnapshot);
-  logMemEntry('compact', `Compacted ${toCompact.length} messages → summary; kept ${keptEntries.length}`);
+  logMemEntry('compact', `Compacted ${toCompact.length} messages → summary; kept ${keptEntries.length}`, run);
   appendSystemMsg(`Compacted ${toCompact.length} messages.`, run);
   updateMemoryUI();
+  if (manual) saveCurrentConv(true);
+  return true;
 }
 
 function flashTool(name, run = currentRunContext) {
@@ -16883,8 +16940,9 @@ async function _runAgentLoop(userText, options = {}) {
         if (run) activateConversationRun(run);
         if (isContextLengthError(resp.status, errorText) && !retriedAfterContextCompact) {
           appendSystemMsg('Context length exceeded. Compacting context and retrying once...', run);
-          await compactMemory({ trigger: 'context_error', snapshot: requestSnapshot });
+          const compacted = await compactMemory({ trigger: 'context_error', snapshot: requestSnapshot });
           if (run) activateConversationRun(run);
+          if (!compacted) { stoppedBy = 'error'; msgEl.remove(); appendErrorBubble(`API Error (${resp.status}): ${errorText.slice(0, 300)}`, { userText, promptIndex, promptEntryId, tokenBase, loopBase }, run); break; }
           const retryMessages = buildConversationFromEntries();
           const retrySnapshot = await buildContextSnapshot(retryMessages, promptEntryId, { memoryRecallKey, run });
           applyContextSnapshot(retrySnapshot);
